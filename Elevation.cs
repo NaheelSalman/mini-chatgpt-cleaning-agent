@@ -28,12 +28,11 @@ public partial class Main
         return NamedPipeServerStreamAcl.Create(name,PipeDirection.InOut,1,PipeTransmissionMode.Byte,PipeOptions.Asynchronous,4096,4096,acl);
     }
 
-    async Task<int?> RequestAdministrator(Storage[] selection,string reason,CancellationToken ct)
+    async Task<Result?> RequestAdministrator(Storage[] selection,string reason,CancellationToken ct)
     {
         string summary=string.Join("\n",selection.Take(6).Select(x=>x.Path));
         if(selection.Length>6)summary+=$"\n… and {selection.Length-6} more";
-        if(MessageBox.Show(this,$"{reason}\n\n{summary}\n\nRequest Windows administrator approval to review the entire selection? Folders include all descendants. You will see the full list before permanent deletion.",
-            "Administrator approval required",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes)return null;
+        if(!Notice(this,"Administrator approval required",$"{reason}\n\n{summary}\n\nWindows will ask for approval. Review all files and subfolders before permanent deletion.","Continue to Windows",ct))return null;
 #if FIXTURES
         await Task.CompletedTask;
         return null;
@@ -68,11 +67,9 @@ public partial class Main
         if(result.Error!=null)
         {
             store.Log($"Administrator review stopped · {result.Removed:N0} removed · {result.Error}");
-            MessageBox.Show(this,$"{result.Error}\n\n{result.Removed:N0} entries removed. Rescan to verify the remaining files.",
-                "Administrator review stopped",MessageBoxButton.OK,MessageBoxImage.Warning);
-            if(!result.Approved){Status.Text="Review stopped. Nothing deleted.";return null;}
+            Notice(this,"Administrator review stopped",$"{result.Error}\n\n{result.Removed:N0} entries removed. Completed deletions are permanent.");
         }
-        return result.Approved?result.Removed:null;
+        return result;
 #endif
     }
 
@@ -96,6 +93,7 @@ public partial class Main
             var app=new Application();
             var host=new Window{Title="Mini Cleaner · Administrator",Width=550,Height=235,Background=BrushOf("#101927"),
                 WindowStartupLocation=WindowStartupLocation.CenterScreen,ResizeMode=ResizeMode.NoResize};
+            StyleReview(host);
             var content=new StackPanel{Margin=new(20)};
             var status=Label("Preparing protected folder review…","#E5F4FF",16);
             var bar=new ProgressBar{IsIndeterminate=true,Height=9,Margin=new(0,14,0,14)};
@@ -119,7 +117,8 @@ public partial class Main
                         if(!finished)cancel.Cancel();
                     }
                     _=Monitor();
-                    var plan=await Task.Run(()=>Safety.PrepareElevatedReview(roots,ct),ct);
+                    var plan=await CheckReview(host,()=>Safety.PrepareElevatedReview(roots,ct),ct);
+                    if(plan==null)return;
                     ct.ThrowIfCancellationRequested();
                     if(!ConfirmDrive(plan,host,ct))return;
                     approved=true;

@@ -2,6 +2,32 @@
 namespace MiniCleaner;
 static partial class Tests
 {
+    static void TestReview(DrivePlan plan)
+    {
+        var app=new System.Windows.Application();
+        var owner=new System.Windows.Window{Width=600,Height=300};
+        owner.Show();
+        _=owner.Dispatcher.InvokeAsync(()=>{
+            var popup=app.Windows.OfType<System.Windows.Window>().Single(w=>w!=owner);
+            var dock=(System.Windows.Controls.DockPanel)popup.Content;
+            var actions=dock.Children.OfType<System.Windows.Controls.WrapPanel>().Single();
+            var field=actions.Children.OfType<System.Windows.Controls.TextBox>().Single();
+            var remove=actions.Children.OfType<System.Windows.Controls.Button>().Last();
+            Assert(!remove.IsEnabled&&field.ActualHeight>=44,"confirmation starts disabled with aligned field");
+            field.Text="DELETE";
+            Assert(remove.IsEnabled,"full confirmation enables delete");
+            popup.UpdateLayout();
+            var bmp=new System.Windows.Media.Imaging.RenderTargetBitmap((int)dock.ActualWidth+48,(int)dock.ActualHeight+48,96,96,System.Windows.Media.PixelFormats.Pbgra32);
+            bmp.Render(dock);
+            var encoder=new System.Windows.Media.Imaging.PngBitmapEncoder();
+            encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bmp));
+            using var stream=File.Create(Path.Combine("obj","review.png"));
+            encoder.Save(stream);
+            popup.Close();
+        },System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+        Assert(!Main.ConfirmDrive(plan,owner,default),"closing administrator dialog cancels");
+        owner.Close();
+    }
     static void DriveCases()
     {
         string restricted=Directory.CreateDirectory(Path.Combine(Safety.Fixture,".restricted")).FullName;
@@ -37,9 +63,14 @@ static partial class Tests
         {
             using(var locked=File.Open(hidden,FileMode.Open,FileAccess.Read,FileShare.None))
             {
+                try{Safety.PrepareElevatedReview(Main.ParseRoots(request),default);throw new Exception("Missed lock before confirmation");}
+                catch(BusyEntry e){Assert(e.Message.Contains(hidden)&&e.Message.Contains("32"),"lock diagnostic before confirmation includes path and Windows code");}
                 try{Safety.DeleteDrive(elevatedPlan,default,(_,_)=>{});throw new Exception("Locked file allowed");}catch(IOException){}
             }
             Assert(File.Exists(hidden),"administrator respects exclusive locks");
+            elevatedPlan=Safety.PrepareElevatedReview(Main.ParseRoots(request),default);
+            Assert(elevatedPlan.Entries.Length==2,"retry after lock release without new scan");
+            if(Environment.GetCommandLineArgs().Contains("review-ui"))TestReview(elevatedPlan);
             Safety.DeleteDrive(elevatedPlan,default,(_,_)=>{});
             Assert(!Directory.Exists(restricted),"administrator removal of hidden fixture tree");
         }
@@ -112,7 +143,13 @@ static partial class Tests
         try{Safety.DeleteDrive(valid,new CancellationToken(true),(_,_)=>{});}catch(OperationCanceledException){}
         Assert(File.Exists(file)&&File.Exists(other),"cancellation");
         var single=Safety.PrepareDrive([Rows().Single(x=>x.Path==other)],default);
+        var listing=rows.ToList();
+        var checkedRows=rows.ToDictionary(x=>x.Path);
+        Main.UpdateListing(listing,checkedRows,[]);
+        Assert(listing.Count==2&&checkedRows.Count==2,"failed removal keeps scan and checks");
         Safety.DeleteDrive(single,default,(_,_)=>{});
+        Main.UpdateListing(listing,checkedRows,single.Roots);
+        Assert(listing.Single().Path==folder&&checkedRows.ContainsKey(folder)&&checkedRows.Count==1,"successful removal retains unrelated rows and checks");
         Assert(!File.Exists(other)&&File.Exists(file),"single file only");
         File.WriteAllText(other,"another");
         int done=0;

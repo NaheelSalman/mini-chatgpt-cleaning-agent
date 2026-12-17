@@ -1,5 +1,11 @@
 namespace MiniCleaner;
 
+sealed class BusyEntry(string path,int error):IOException($"Windows lock {error}\n{path}")
+{
+    public string Advice=>path.Contains(@"\Microsoft\Copilot\",StringComparison.OrdinalIgnoreCase)||path.EndsWith(@"\Microsoft\Copilot",StringComparison.OrdinalIgnoreCase)
+        ?"Save your work and exit Microsoft Copilot, including its tray app. Check for copilotapp.exe in Task Manager if it stays open. Then retry."
+        :"Close the app using this item, including any background windows, then retry.";
+}
 sealed class ElevationRequired(string reason):UnauthorizedAccessException(reason);
 record DriveEntry(Stamp Identity,bool Folder);
 record DrivePlan(Storage[] Roots,DriveEntry[] Entries,bool Administrator)
@@ -102,14 +108,14 @@ static partial class Safety
     internal static DrivePlan PrepareElevatedReview(Storage[] roots,CancellationToken ct)
     {
         if(!DrivePolicy.Elevated)throw new UnauthorizedAccessException("Administrator approval required.");
-        using var pins=new Handles(false,true,manualReview:true);
-        return Collect(roots,pins,false,true,ct,null,true);
+        using var pins=new Handles(true,true,manualReview:true);
+        return Collect(roots,pins,true,true,ct,null,true);
     }
     public static DrivePlan PrepareDrive(Storage[] roots,CancellationToken ct,Action<string,int>? progress=null)
     {
         bool admin=DrivePolicy.Elevated;
-        using var pins=new Handles(false,admin,manualReview:true);
-        return Collect(roots,pins,false,admin,ct,progress);
+        using var pins=new Handles(true,admin,manualReview:true);
+        return Collect(roots,pins,true,admin,ct,progress);
     }
     public static void DeleteDrive(DrivePlan approved,CancellationToken ct,Action<string,int> progress)
     {

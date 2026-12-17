@@ -66,10 +66,14 @@ static partial class Safety
     static Stamp Inspect(SafeFileHandle h,string path,bool folder,bool manualAdmin=false)
     {
         var buf=new StringBuilder(1024);
-        if(h.IsInvalid || !GetFileInformationByHandle(h,out var i) || GetFinalPathNameByHandleW(h,buf,1024,0) is 0 or >=1024
-            || !string.Equals(buf.ToString(),@"\\?\"+path,StringComparison.OrdinalIgnoreCase)
-            || ((FileAttributes)i.Attr & (manualAdmin?FileAttributes.ReparsePoint|FileAttributes.Offline|(FileAttributes)0x440000:Unsafe))!=0 || ((i.Attr&16)!=0)!=folder
-            || (!folder && (i.Links!=1 || (i.Attr&1)!=0))) throw new IOException("Unsafe path, link or lock");
+        if(h.IsInvalid||!GetFileInformationByHandle(h,out var i))throw new IOException("Unable to verify file identity. "+path);
+        if(GetFinalPathNameByHandleW(h,buf,1024,0) is 0 or >=1024||!string.Equals(buf.ToString(),@"\\?\"+path,StringComparison.OrdinalIgnoreCase))
+            throw new IOException("The final path could not be verified. "+path);
+        var blocked=(FileAttributes)i.Attr & (manualAdmin?FileAttributes.ReparsePoint|FileAttributes.Offline|(FileAttributes)0x440000:Unsafe);
+        if(blocked!=0)throw new IOException($"Unsupported file attributes ({blocked}). {path}");
+        if(((i.Attr&16)!=0)!=folder)throw new IOException("Item type changed. "+path);
+        if(!folder&&i.Links!=1)throw new IOException("Multiple hard links. "+path);
+        if(!folder&&(i.Attr&1)!=0)throw new IOException("Read-only file. "+path);
         return new(path,i.Volume,(ulong)Join(i.IH,i.IL),Join(i.SH,i.SL),Join(i.CH,i.CL),Join(i.MH,i.ML));
     }
     public static Stamp ReadIdentity(SafeFileHandle h,string path)=>Inspect(h,path,false);
@@ -83,10 +87,13 @@ static partial class Safety
             if (!manualReview&&Opened.Count>=8192) throw new IOException("Too many entries to lock together. Select a smaller group.");
             if(Opened.ContainsKey(path))throw new IOException("Repeated or overlapping path.");
             var h=CreateFileW(path,commit&&(!dir||deleteDirectory)?0x10080u:0x80u,dir?3u:commit?0u:7u,0,3,0x02200000,0);
-            if(h.IsInvalid&&Marshal.GetLastWin32Error()==5)
+            if(h.IsInvalid)
             {
+                int error=Marshal.GetLastWin32Error();
                 h.Dispose();
-                throw new UnauthorizedAccessException("Windows denied access to "+path);
+                if(error==5)throw new UnauthorizedAccessException("Windows denied access to "+path);
+                if(error is 32 or 33)throw new BusyEntry(path,error);
+                throw new IOException($"{new System.ComponentModel.Win32Exception(error).Message} ({error})\n{path}");
             }
             Opened.Add(path,h);
             return Inspect(h,path,dir,manualAdmin);
