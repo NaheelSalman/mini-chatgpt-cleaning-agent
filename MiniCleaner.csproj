@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <Version>1.3.1</Version>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <ApplicationIcon>Cleaner.ico</ApplicationIcon>
+    <DefineConstants Condition="'$(Fixtures)'=='true'">$(DefineConstants);FIXTURES</DefineConstants>
+    <OutputType Condition="'$(Fixtures)'=='true'">Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="8"/>
+    <PackageReference Include="Microsoft.Data.SqlClient" Version="7.0.2"/>
+    <PackageReference Include="System.Management" Version="7.0.2"/>
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.13"/>
+  </ItemGroup>
+</Project>

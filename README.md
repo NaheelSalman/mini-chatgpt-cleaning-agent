@@ -1,0 +1,75 @@
+# Mini ChatGPT Cleaning Agent
+
+A Windows x64 desktop widget for reviewing disk usage, understanding folder risks and removing selected files permanently. Built by NaheelSalman with GPT-6.3 Astra (Medium).
+
+**[Download the latest release](https://github.com/NaheelSalman/mini-chatgpt-cleaning-agent/releases/latest)** · [Noncommercial license](LICENSE)
+
+![Mini Cleaner showing a drive scan with example activity](preview.png)
+
+## Start locally
+
+The desktop widget, file analysis, duplicate detection and manual cleanup work without an AI account, Avyra or SQL Server. The Smart Agent dashboard uses built-in rules. **Ask Codex via Avyra** is an optional second opinion. SQL inspection runs only when requested.
+
+**Deletion is permanent.** Always review the path list and keep backups. No disk scan authorizes deletion.
+
+## Run
+
+Open **dist/MiniCleaner.exe** on a machine with .NET Desktop Runtime 10 x64. **dist/MiniCleaner-Setup.exe** includes its own runtime and installs for the current user. Both builds are unsigned. Run one copy at a time. Close the portable version before installing.
+
+Drag the header to move the widget. The dash hides it in the tray, and × exits. Double-click the tray icon to restore. Review opens the dashboard. The gear controls startup, always-on-top, retention, exclusions and Avyra.
+
+## Smart Agent
+
+Open Review to see the ranked cleanup list. **Clean now** also works from the widget. It opens one confirmation with category totals and a paged list of exact file paths. **Delete permanently** bypasses the Recycle Bin. Cancel has no effect on files.
+
+- Verified npm, NuGet HTTP and pip downloads more than 24 hours old are preselected when their package managers are idle. Cleaning can require internet access on future builds. Installed dependencies and virtual environments stay in place.
+- The Downloads copy of codex.msix and older crash dumps are optional and unchecked. Select them only if you no longer need the installer or debugging evidence.
+- Developer downloads, installers and crash dumps are manual only. The weekly setting applies solely to eligible ChatGPT and Codex caches.
+- The last C-drive scan supplies separate maintenance suggestions for SQL transaction logs, installed NuGet packages, hibernation, virtual disks and Visual Studio installer storage. These have no deletion action.
+
+## WhatsApp Desktop
+
+The Windows Store version of WhatsApp is checked during every local scan. Exit WhatsApp, including the tray process, and scan again to enable cleanup. The cleaner only accepts identified WebView HTTP, code, shader and GPU cache groups in the default profile plus rotated application diagnostics older than 24 hours. It skips unrecognized layouts, locked files and uncertain process activity. Verified WebView groups can include recently used assets. WhatsApp may download them again. Messages, sessions, storage databases, service workers, media and downloads are outside the deletion rules. Weekly cleanup does not include WhatsApp.
+
+## SQL Server transaction logs
+
+Open **Review → SQL logs → Connect and scan**. Windows authentication is the default. For SQL authentication enter your authorized login and password. Encryption defaults to Optional with Trust server certificate unchecked. Server name accepts this computer's name, localhost, a dot, or a local named instance. Keep **<default>** to use the login's default database and inspect accessible user databases, or type one database name. Optional encryption permits unencrypted traffic after login. Choose Mandatory when the instance has an appropriate certificate. The password stays in memory for this session. Sign out or exit to discard it. SQL inspection is independent of Avyra. Only accessible, online user databases are inspected. Reading current activity requires server state and server performance state visibility. Shrink is offered only to a database owner or sysadmin on SQL Server 2022 or later.
+
+A log file's allocated size is not the reclaimable amount. Use a one-time shrink after abnormal growth and verified backups. Avoid recurring shrink and regrowth. An active request, open transaction, required backup or other reuse wait prevents the operation. The cleaner rechecks the same log file immediately before execution. It only tries to release inactive virtual log files from the end, retains at least 1 GiB, half the file and twice current usage as target limits, and skips estimated reductions under 256 MiB. SQL Server chooses the actual boundary.
+
+The operation uses DBCC SHRINKFILE with TRUNCATEONLY, WAIT_AT_LOW_PRIORITY and ABORT_AFTER_WAIT = SELF. Brief locks and performance impact remain possible. No connections are forcibly closed and no recovery settings change. There is no raw log deletion, automatic log backup, weekly shrink or bulk shrink. Rescan after any timeout or cancellation. See [Microsoft's SQL Server shrink guidance](https://learn.microsoft.com/en-us/sql/t-sql/database-console-commands/dbcc-shrinkfile-transact-sql?view=sql-server-ver16).
+
+## Review and clean
+
+- The startup scan reads file metadata. The dashboard compares each category with the previous scan. Age is time since the newest file write. No conversation text is parsed. Personal items open ChatGPT for review at the app level.
+- Exit ChatGPT and Codex, including background instances, and scan again before cleaning. Unknown process state blocks cleanup. A zero safe total is expected with an active app, recent files or an unfamiliar cache layout.
+- For ChatGPT and Codex app data, only recognized Chromium GPU, shader, HTTP and code cache groups in known ChatGPT and Codex locations on C are eligible. The complete group must pass the age and layout checks. Cache files can be regenerated, with possible slower first launches and network transfers.
+- Select eligible groups and inspect the full file list. Confirmation permanently deletes files, bypassing the Recycle Bin. No undo is available. Closing or canceling during a run stops remaining work. Earlier deletions stand.
+- Weekly cleanup is off by default. Enabling it explicitly authorizes permanent deletion of eligible included categories every seven days, initially with a 30-day minimum age. The app checks while running, including in the tray. A missed check runs when reopened. Active owners or unverifiable files cause skips.
+- History shows the most recent 1,000 events. C-drive free-space change is measured before and after cleanup. Other programs writing to disk can affect it. Logical file sizes can differ from allocated space.
+- Settings, previous scan totals by path and history stay in %LOCALAPPDATA%\MiniChatGPTCleaner\cleaner.db. These persist across upgrades and uninstall.
+
+## Storage tools
+
+Open **Review → C drive** and scan the drive or choose a personal folder. Use **Personal files** for the largest 100 candidate files, or browse direct contents, large files and largest folders. Use **Delete…** for one item, or check items and choose **Delete selected**. The Selected items view shows the current group. Changing folders or starting another drive scan clears selections after the scan completes.
+
+The scanner uses local rules for common Windows, database and application directories. Unknown files carry a warning rather than a claim that they are disposable. Removal is manual, permanent and separate from weekly cleanup. An explicit exception allows manual removal of your profile's **.gemini** directory. Choose **Open a folder → User profile** and locate .gemini. Exit Gemini and Antigravity first. Removing this folder can permanently erase agent histories, instructions, connections and configuration. Other protection checks still apply. Outside this exception, only items under the current user's local Downloads, Desktop, Documents, Pictures, Videos and Music directories, plus C:\Temp items older than 24 hours, are eligible. Keep a separate backup of anything you need.
+
+Review the exact paths and types before accepting. A folder includes all descendants. Links, locked files, hidden items, protected data, changed contents and unavailable entries can prevent the entire selection from passing preflight. A batch must fit within 8,192 open handles including parent folders. Once deletion starts, cancellation or an error can leave partial results. Completed deletions cannot be reversed. Rescan to refresh the listing.
+
+The widget and expanded dashboard show live progress. The expanded panel has a timer, current path or step, and up to 120 recent activity lines. Percentages refer to the current phase. Drive scans count completed top-level items, so a single deep folder can take a long time. An animated bar appears while the total is unknown.
+
+The C-drive scan itself is read-only. It skips inaccessible entries, reparse points and offline placeholders. Hard links can contribute to logical totals more than once. The treemap shows up to 16 large direct entries. Click folders to drill down. Lists include up to 100 large files of at least 100 MiB and 100 largest folders. Parent sizes include their children.
+
+Duplicate scanning is opt-in and read-only. It compares common image, video and audio formats under local Pictures, Videos and Music folders on C. It skips known AI storage and uses size, SHA-256 and byte comparison. Up to 500 matches are displayed.
+
+## Avyra
+
+The default endpoint is loopback HTTP on port 37631 at /mcp. Set the port to 0 to disable it. The app checks the server identity and discovers tools directly or through the Avyra catalog bridge. Background scans perform discovery only when the project ID is blank. Enter an authorized project ID to enable available read-only process checks and advisory support. Desktop process checks require Avyra permissions. The **Ask Codex via Avyra** button previews a generated prompt and asks for confirmation before sending it. It uses the configured project or the Pair Programmer profile. Avyra executes the installed OpenAI.Codex package CLI in an ephemeral read-only session with shell tools disabled. This uses the signed-in Codex account and can consume usage. The prompt contains category totals and free space. No scan paths or conversation content are sent to Avyra. Model output is displayed as advice. The local cleanup engine owns all permanent deletion and never executes model-generated commands. A positive process match can block cleanup. Local safety checks always apply, even when Avyra is unavailable.
+
+## Build and test
+
+Install the .NET 10 SDK on Windows and run `dotnet run -c Release` for a local build. No installer tooling is needed for this route.
+
+Run .\build.ps1 in PowerShell with the .NET 10 SDK and Inno Setup 6 installed. The script builds and runs the fixture-only test executable, publishes the portable binary and packages a separate self-contained build. Test mode replaces eligible cleanup roots with a unique temporary folder. Production builds contain no test-mode runtime switch. For the optional SQL integration test, run the Debug fixture executable with the argument **sql** on a machine with SQL Server 2022 or newer LocalDB. This creates an isolated, randomly named instance, tests a busy and an idle connection, then drops the disposable database and removes the instance.
+
