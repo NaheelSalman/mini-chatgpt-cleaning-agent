@@ -36,6 +36,12 @@ Open Review to see the ranked cleanup list. **Clean now** also works from the wi
 - Developer downloads, installers and crash dumps are manual only. The weekly setting applies solely to eligible ChatGPT and Codex caches.
 - The last C-drive scan supplies separate maintenance suggestions for SQL transaction logs, installed NuGet packages, hibernation, virtual disks and Visual Studio installer storage. These have no deletion action.
 
+## Microsoft app caches
+
+The startup scan checks known Teams, Edge, Outlook, OneDrive, Copilot and Visual Studio profile locations on C. Choose **Smart Agent → Review app caches** for a Microsoft-only selection. Exit busy apps, then use **Refresh caches** to recheck them without scanning the drive. The widget's combined total includes eligible Microsoft caches.
+
+**Clean now** shows a permanent deletion manifest before removal. These groups have no age minimum and are excluded from weekly cleanup. Only validated Chromium web, compiled code and graphics cache files qualify. The app leaves the surrounding LocalCache folder, IndexedDB, cookies, Service Worker data and offline storage alone. Apps may reload resources after cleaning. Unsupported layouts or uncertain activity stay out of the cleanup queue.
+
 ## WhatsApp Desktop
 
 The Windows Store version of WhatsApp is checked during every local scan. Exit WhatsApp, including the tray process, and scan again to enable cleanup. The cleaner only accepts identified WebView HTTP, code, shader and GPU cache groups in the default profile plus rotated application diagnostics older than 24 hours. It skips unrecognized layouts, locked files and uncertain process activity. Verified WebView groups can include recently used assets. WhatsApp may download them again. Messages, sessions, storage databases, service workers, media and downloads are outside the deletion rules. Weekly cleanup does not include WhatsApp.

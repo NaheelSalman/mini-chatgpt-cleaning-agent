@@ -1,7 +1,7 @@
 [Setup]
 AppId=MiniChatGPTCleaner
 AppName=Mini ChatGPT Cleaning Agent
-AppVersion=1.6.1
+AppVersion=1.7.0
 DefaultDirName={localappdata}\Programs\MiniChatGPTCleaner
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible

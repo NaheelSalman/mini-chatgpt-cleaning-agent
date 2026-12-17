@@ -106,7 +106,7 @@ public partial class Main:Window
     void Notify(string title,string body)=>tray.ShowBalloonTip(4500,title,body,Forms.ToolTipIcon.Info);
     void Summary()
     {
-        var safe=agentSelection??SafePlans();
+        var safe=Panel.Visibility==Visibility.Visible&&page=="App caches"?SelectedApps():agentSelection??SafePlans();
         CleanButton.Content="Clean now  ·  "+Size(safe.Sum(x=>x.Bytes));
         CleanButton.IsEnabled=job==null&&safe.Count>0;
         Mode.Text=DrivePolicy.Elevated?"Admin · Manual only":opt.Weekly?"Weekly enabled":"Manual only";
@@ -142,22 +142,24 @@ public partial class Main:Window
         response=null;
         var scan=TrackedScanner(ct);
         var probe=Advice.Probe(opt.Port,opt.Project,ct);
-        Report("Checking active applications","Identifying running ChatGPT and Codex processes",1,5);
+        Report("Checking active applications","Identifying running ChatGPT and Codex processes",1,6);
         bool busy=await Task.Run(Safety.Active,ct);
-        Report("Inspecting AI storage","Checking sessions and verified cache layouts",2,5);
+        Report("Inspecting AI storage","Checking sessions and verified cache layouts",2,6);
         var nextAI=await Task.Run(()=>scan.Quick(opt.Days,busy),ct);
-        Report("Checking package caches","Inspecting download cache layouts and timestamps",3,5);
+        Report("Checking package caches","Inspecting download cache layouts and timestamps",3,6);
         var nextDownloads=await Task.Run(()=>Safety.FindDownloads(ct,Report),ct);
-        Report("Checking WhatsApp","Validating WebView cache groups and activity",4,5);
+        Report("Checking WhatsApp","Validating WebView cache groups and activity",4,6);
         nextDownloads.AddRange(await Task.Run(()=>Safety.WhatsAppCaches(ct),ct));
-        Report("Preparing recommendations","Comparing storage with the last scan",5,5);
+        Report("Checking Microsoft app caches","Inspecting Teams, Edge and WebView profiles",5,6);
+        var nextMicrosoft=await Task.Run(()=>Safety.MicrosoftCaches(ct,Report),ct);
+        Report("Preparing recommendations","Comparing storage with the last scan",6,6);
         advice=await probe;
         if(advice.Busy)nextAI=nextAI.Select(r=>r.Plan==null?r:r with{Kind="Review",Plan=null,Note="Avyra detected an active owner."}).ToList();
         busy|=advice.Busy;
-        ai=nextAI;downloads=nextDownloads;agentSelection=null;
+        ai=nextAI;downloads=nextDownloads;microsoft=nextMicrosoft;agentSelection=null;
         before=store.Read<Dictionary<string,long>>("ai");
         store.Save("ai",ai.ToDictionary(x=>x.Path,x=>x.Bytes));
-        Status.Text=busy?"ChatGPT / Codex paused. Review other eligible files below.":$"{scan.Visited+downloads.Sum(x=>x.Count):N0} files checked · {scan.Skipped:N0} AI entries skipped";
+        Status.Text=busy?"ChatGPT / Codex paused. Review other eligible files below.":$"{scan.Visited+downloads.Sum(x=>x.Count)+microsoft.Sum(x=>x.Count):N0} files checked · {scan.Skipped:N0} AI entries skipped";
     }
     void ShowPage(string name){page=name;Render();}
     void Render()
@@ -168,7 +170,7 @@ public partial class Main:Window
         Scroll.ScrollToTop();Map.Visibility=Visibility.Collapsed;Map.Children.Clear();
         widgetSelection=null;
         foreach(string tab in new[]{"Smart Agent","AI storage","SQL logs","C drive","Duplicates","History","Settings"})
-            Nav.Children.Add(Btn(tab,()=>ShowPage(tab),page==tab));
+            Nav.Children.Add(Btn(tab,()=>ShowPage(tab),page==tab||(page=="App caches"&&tab=="Smart Agent")));
         TitleLine.Text=page;Subtitle.Text="";
         if(job!=null)
         {
@@ -178,7 +180,7 @@ public partial class Main:Window
         }
         switch(page)
         {
-            case "Smart Agent":Recommendations();break;
+            case "App caches":case "Smart Agent":Recommendations();break;
             case "SQL logs":
                 try{SqlPage();}
                 catch(Exception){Subtitle.Text="SQL support is unavailable on this computer. Local scans and cleanup remain available.";}
@@ -319,7 +321,7 @@ public partial class Main:Window
                 else run.DeleteValue("MiniChatGPTCleaner",false);
                 if(enable&&change)opt.Next=DateTime.UtcNow.AddDays(7);
                 opt.Weekly=enable;opt.Days=d;opt.Excluded=exclusions;opt.Pin=Topmost=pin.IsChecked==true;
-                opt.Port=p;opt.Project=project.Text.Trim();store.Save("options",opt);ai.Clear();downloads.Clear();agentSelection=null;Quick(null,null);
+                opt.Port=p;opt.Project=project.Text.Trim();store.Save("options",opt);ai.Clear();downloads.Clear();microsoft.Clear();agentSelection=null;Quick(null,null);
             }
             catch(Exception ex){opt.Weekly=false;MessageBox.Show(this,ex.Message);}
         },true));
@@ -329,9 +331,10 @@ public partial class Main:Window
         if(chosen.Count==0||job!=null)return;
         var items=chosen.ToArray();
         var popup=new Window{Owner=this,Title="Permanent deletion warning",Width=Math.Min(730,SystemParameters.WorkArea.Width),Height=Math.Min(510,SystemParameters.WorkArea.Height),WindowStartupLocation=WindowStartupLocation.CenterOwner,Background=BrushOf("#101927"),Foreground=Brushes.White};
-        popup.Resources=Resources;
+        StyleReview(popup);
+        foreach(var key in new[]{typeof(ComboBox),typeof(ComboBoxItem)})popup.Resources[key]=Resources[key];
         var dock=new DockPanel{Margin=new(20)};
-        var message=Label(Warning+"\n\n"+string.Join(", ",items.Select(DisplayCategory).Distinct())+$"\n{items.Sum(x=>x.Files.Length):N0} files   ·   {Size(items.Sum(x=>x.Bytes))} estimated\n","#FFCA76",15);
+        var message=Label(Warning+"\n\n"+(items.Length>4?$"{items.Length} cache groups · review each group below":string.Join(", ",items.Select(DisplayCategory).Distinct()))+$"\n{items.Sum(x=>x.Files.Length):N0} files   ·   {Size(items.Sum(x=>x.Bytes))} estimated\n","#FFCA76",15);
         DockPanel.SetDock(message,Dock.Top);dock.Children.Add(message);
         var buttons=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right};
         var cancel=Btn("Cancel",()=>popup.DialogResult=false);cancel.IsCancel=true;cancel.IsDefault=true;buttons.Children.Add(cancel);
@@ -357,7 +360,7 @@ public partial class Main:Window
         int deleted=0,skips=0;
         Report("Checking cleanup permissions","Rechecking approved paths and application activity");
         store.Log((weekly?"Weekly":"Manual")+" · "+items.Length+" approved groups");
-        ai.Clear();downloads.Clear();response=null;agentSelection=null;
+        ai.Clear();downloads.Clear();microsoft.Clear();response=null;agentSelection=null;
         var check=await Advice.Probe(opt.Port,opt.Project,ct);
         if(check.Busy)store.Log("Avyra detected an active AI application. AI cleanup paused.");
         await Task.Run(()=>{
@@ -374,6 +377,14 @@ public partial class Main:Window
                     var result=Safety.RemoveDownloads(c,ct,store.Log,Report);
                     deleted+=result.Deleted;skips+=result.Skipped;
                     store.Log($"{c.Category} · {result.Deleted:N0} deleted · {Size(result.Bytes)} · {result.Skipped:N0} skipped");
+                }
+                else if(Safety.MicrosoftProfile(c.Root,c.Category) is {} profile)
+                {
+                    if(weekly){Log("Skipped · manual app cache only");continue;}
+                    Report("Cleaning "+profile.Name,"Verifying cache files and app activity");
+                    int previous=deleted;
+                    try{Safety.Commit(c,line=>{if(line.StartsWith("Deleted"))deleted++;else Log(line);},ct);}
+                    finally{store.Log($"{DisplayCategory(c)} · {deleted-previous:N0} files removed · {Path.Combine(c.Root,c.Category)}");}
                 }
                 else if(!weekly&&Safety.IsWhatsApp(c))Safety.Commit(c,Log,ct);
                 else if(check.Busy||Safety.Active()||c.Days!=opt.Days||(weekly&&(!opt.Weekly||opt.Excluded.Contains(c.Category))))

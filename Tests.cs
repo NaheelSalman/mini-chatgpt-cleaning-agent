@@ -86,6 +86,33 @@ static partial class Tests
         Commit(waPlan);Assert(!File.Exists(indexPath)&&File.Exists(mediaPath),"preserve WhatsApp media");
         File.Delete(mediaPath);
         for(var d=new DirectoryInfo(waCache);d.FullName!=root;d=d.Parent!)d.Delete();
+        var team=Path.Combine(Safety.TeamsWebView,"WV2Profile_tfw");
+        var js=Directory.CreateDirectory(Path.Combine(team,@"Code Cache\js")).FullName;
+        var cacheData=Directory.CreateDirectory(Path.Combine(team,@"Cache\Cache_Data")).FullName;
+        string[] stores=["IndexedDB","Service Worker","Local Storage","Network"];
+        foreach(var name in stores)File.WriteAllText(Path.Combine(Directory.CreateDirectory(Path.Combine(team,name)).FullName,"index"),"private");
+        File.WriteAllText(Path.Combine(js,"index"),"temporary");
+        File.WriteAllText(Path.Combine(js,"0123456789abcdef_0"),"temporary");
+        File.WriteAllText(Path.Combine(cacheData,"index"),"temporary");
+        File.WriteAllText(Path.Combine(cacheData,"data_0"),"temporary");
+        var plans=Safety.MicrosoftCaches(default).Select(x=>x.Plan!).ToList();
+        Assert(plans.Count==2&&plans.Sum(c=>c.Files.Length)==4,"Teams exact code and web cache groups");
+        Assert(stores.All(name=>Safety.Preview(team,name,0)==null)&&Safety.Preview(team,@"Code Cache\js",1)==null,"app storage and weekly policy excluded");
+        Assert(Safety.Preview(Path.Combine(team,"Service Worker"),@"Cache\Cache_Data",0)==null,"reject nested cache lookalikes");
+        Safety.SimulatedActive=true;
+        Assert(Safety.MicrosoftCaches(default).Single() is {Plan:null,Count:4},"running Teams shows paused cache size");
+        foreach(var group in plans)Commit(group);
+        Assert(File.Exists(Path.Combine(js,"index")),"app restart blocks Microsoft cache deletion");
+        Safety.SimulatedActive=false;
+        File.WriteAllText(Path.Combine(js,"work.txt"),"personal");
+        Commit(plans.Single(p=>p.Category==@"Code Cache\js"));
+        Assert(File.Exists(Path.Combine(js,"index"))&&Safety.Preview(team,@"Code Cache\js",0)==null,"unknown file protects entire cache");
+        File.Delete(Path.Combine(js,"work.txt"));
+        foreach(var row in Safety.MicrosoftCaches(default))Commit(row.Plan!);
+        Assert(!Directory.EnumerateFiles(js).Any()&&!Directory.EnumerateFiles(cacheData).Any()&&stores.All(name=>File.Exists(Path.Combine(team,name,"index"))),"delete only Teams caches and preserve app storage");
+        foreach(var name in stores){File.Delete(Path.Combine(team,name,"index"));Directory.Delete(Path.Combine(team,name));}
+        foreach(var path in new[]{js,cacheData}){Directory.Delete(path);Directory.Delete(Path.GetDirectoryName(path)!);}
+        for(var d=new DirectoryInfo(team);d.FullName!=root;d=d.Parent!)d.Delete();
         var logSample=new LogInfo("test",Guid.NewGuid(),2,"log",8192,1024,6000,"FULL","NOTHING",false,true);
         var big=logSample with{SizeMB=10240};
         Assert(big.ValidTarget(100)&&big.ValidTarget(1)&&!big.ValidTarget(0)&&!big.ValidTarget(10240),"10 GB log accepts 100 MB and maximum shrink");

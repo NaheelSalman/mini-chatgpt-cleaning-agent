@@ -147,6 +147,9 @@ static class DrivePolicy
         if(parts.Contains(".vscode"))return Stop("VS Code extensions or workspace configuration. Manage them from VS Code.");
         if(parts.Contains("appdata"))
         {
+            if(parts.Contains("service worker"))return Stop("Service workers may contain offline app content and background registrations. Removing them can lose offline access or disrupt notifications.");
+            if(parts.Contains("indexeddb"))return Stop("Local application database. Removing it can lose offline data and unsynced work.");
+            if(parts.Contains("code cache")||parts.Contains("cache")||parts.Contains("gpucache"))return Stop("Use Review app caches for verified cache files. Removing the entire folder can also erase unverified application data.");
             if(parts.Contains("d3dscache"))return Stop("DirectX shader cache. Games may stutter while rebuilding it. Use Windows Temporary files to clear the shader cache.");
             if(parts.Contains("crashdumps"))return Stop("Crash dumps help diagnose failures. Smart Agent offers older dumps separately.");
             if(parts.Contains("package cache"))return Stop("Installer packages used for repair, upgrade and uninstall. Missing files can break maintenance.");

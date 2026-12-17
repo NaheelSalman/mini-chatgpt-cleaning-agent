@@ -102,7 +102,7 @@ static partial class Safety
     }
     static Candidate Check(string root,string category,int days,Handles handles)
     {
-        if(WhatsAppCache(root,category) ? days!=0 : (!Roots.Contains(root) || !Categories.Contains(category) || days is <1 or >3650)) throw new IOException("Outside cleanup policy");
+        if(WhatsAppCache(root,category)||MicrosoftProfile(root,category)!=null ? days!=0 : (!Roots.Contains(root) || !Categories.Contains(category) || days is <1 or >3650)) throw new IOException("Outside cleanup policy");
         string path=Path.Combine(root,category);
         if(Environment.GetEnvironmentVariable("CODEX_HOME") is string custom && !string.IsNullOrWhiteSpace(custom))
         {
@@ -152,15 +152,28 @@ static partial class Safety
         {
             using var handles=new Handles(true);
             bool wa=IsWhatsApp(expected);
+            var profile=MicrosoftProfile(expected.Root,expected.Category);
+            if(profile!=null&&BusyProfiles([profile]).Count!=0)throw new IOException(profile.Name+" is active or activity is uncertain");
             if(wa&&WhatsAppActive())throw new IOException("WhatsApp is active");
             var current=Check(expected.Root,expected.Category,expected.Days,handles);
             if(!current.Files.SequenceEqual(expected.Files)||!current.Folders.SequenceEqual(expected.Folders))
                 throw new IOException("Contents changed");
+            var timer=new Stopwatch();
             foreach(var file in current.Files)
             {
                 ct.ThrowIfCancellationRequested();
                 var h=handles.Opened[file.Path];
-                if(Inspect(h,file.Path,false)!=file || (wa?WhatsAppActive(false):Active())) throw new IOException("App active or file changed");
+                if(Inspect(h,file.Path,false)!=file)throw new IOException("File changed");
+                if(profile!=null)
+                {
+                    // The entire group stays exclusively pinned throughout removal.
+                    if(!timer.IsRunning||timer.ElapsedMilliseconds>=200)
+                    {
+                        if(BusyProfiles([profile]).Count!=0)throw new IOException(profile.Name+" opened during cleanup");
+                        timer.Restart();
+                    }
+                }
+                else if(wa?WhatsAppActive(false):Active())throw new IOException("App active");
                 int delete=1;
                 if(!SetFileInformationByHandle(h,4,ref delete,4))
                 {

@@ -25,6 +25,8 @@ public partial class Main
         locations.SelectedIndex=0;
         locations.SelectionChanged+=(_,_)=>{if(locations.SelectedIndex>0)Drive(places[locations.SelectedIndex-1]);};
         toolbar.Children.Add(locations);
+        if(DrivePolicy.Within(diskRoot,Safety.Local))
+            toolbar.Children.Add(Btn("Review app caches",()=>ShowPage("App caches")));
         var direct=disk.Where(x=>x.Kind is "Folder" or "File").ToList();
         if(driveScanned&&DrivePolicy.Selectable(diskRoot,true).CanDelete)
         {

@@ -5,11 +5,23 @@ using static MiniCleaner.Storage;
 namespace MiniCleaner;
 public partial class Main
 {
-    List<Storage> downloads=[];
+    List<Storage> downloads=[],microsoft=[];
+    List<Candidate> SelectedApps()=>AppPlans().Where(c=>agentSelection==null||agentSelection.Contains(c)).ToList();
+    List<Candidate> AppPlans()=>microsoft.Where(r=>r.Plan!=null).Select(r=>r.Plan!).ToList();
+    void RefreshApps()=>Run(async ct=>{
+        Report("Checking Microsoft app caches","Rechecking application activity and cache layouts");
+        microsoft=await Task.Run(()=>Safety.MicrosoftCaches(ct,Report),ct);
+        if(agentSelection!=null)
+        {
+            agentSelection.RemoveAll(c=>Safety.MicrosoftProfile(c.Root,c.Category)!=null);
+            agentSelection.AddRange(AppPlans());
+        }
+        Status.Text=$"{Size(AppPlans().Sum(c=>c.Bytes))} in eligible Microsoft caches";
+    });
     string? response;
     List<Candidate>? widgetSelection;
     List<Candidate>? agentSelection;
-    IEnumerable<Storage> AllRows=>downloads.Concat(ai);
+    IEnumerable<Storage> AllRows=>downloads.Concat(ai).Concat(microsoft);
     List<Candidate> SafePlans()=>AllRows.Where(r=>r.Kind=="Safe"&&r.Plan!=null).Select(r=>r.Plan!).ToList();
 
     void CleanNow(object sender,RoutedEventArgs e)
@@ -21,7 +33,7 @@ public partial class Main
         Confirm(widgetSelection??[]);
     }
 
-    static string DisplayCategory(Candidate c)=>Safety.IsWhatsApp(c)?"WhatsApp · "+c.Category:c.Category;
+    static string DisplayCategory(Candidate c)=>Safety.MicrosoftProfile(c.Root,c.Category) is {} p?Safety.AppLabel(p,c.Category):Safety.IsWhatsApp(c)?"WhatsApp · "+c.Category:c.Category;
     static string? Maintenance(string path)
     {
         string name=Path.GetFileName(path).ToLowerInvariant();
@@ -42,8 +54,9 @@ public partial class Main
             return rule.Title+" "+Mb(row?.Bytes??0)+" MiB "+(row?.Plan==null?"unavailable":rule.Optional?"manual review":"eligible");
         });
         var whatsapp=snapshot.Where(r=>r.Plan!=null&&Safety.IsWhatsApp(r.Plan)).Sum(r=>r.Bytes);
-        var aiBytes=snapshot.Where(r=>r.Plan!=null&&!Safety.IsWhatsApp(r.Plan)&&Safety.RuleFor(r.Plan)==null).Sum(r=>r.Bytes);
-        return "You are Mini Cleaner. Use only the numbers below. Do not call tools, inspect files, give commands or change anything. In at most 65 words, rank eligible caches by benefit and explain redownload costs. Manual review items are excluded. No cleanup has happened. Free on C "+Mb(free)+" MiB. "+string.Join(". ",groups)+". WhatsApp eligible WebView cache "+Mb(whatsapp)+" MiB. ChatGPT and Codex eligible cache "+Mb(aiBytes)+" MiB.";
+        var msBytes=snapshot.Where(r=>r.Plan!=null&&Safety.MicrosoftProfile(r.Plan.Root,r.Plan.Category)!=null).Sum(r=>r.Bytes);
+        var aiBytes=snapshot.Where(r=>r.Plan!=null&&!Safety.IsWhatsApp(r.Plan)&&Safety.MicrosoftProfile(r.Plan.Root,r.Plan.Category)==null&&Safety.RuleFor(r.Plan)==null).Sum(r=>r.Bytes);
+        return "You are Mini Cleaner. Use only the numbers below. Do not call tools, inspect files, give commands or change anything. In at most 65 words, rank eligible caches by benefit and explain redownload costs. Manual review items are excluded. No cleanup has happened. Free on C "+Mb(free)+" MiB. "+string.Join(". ",groups)+". WhatsApp eligible WebView cache "+Mb(whatsapp)+" MiB. Microsoft app caches "+Mb(msBytes)+" MiB. ChatGPT and Codex eligible cache "+Mb(aiBytes)+" MiB.";
     }
 
     void AskAgent()
@@ -63,12 +76,14 @@ public partial class Main
 
     void Recommendations()
     {
-        var selected=widgetSelection=agentSelection??=SafePlans();
+        bool apps=page=="App caches";
+        var all=agentSelection??=SafePlans();
+        var selected=widgetSelection=apps?SelectedApps():all;
         var clean=Btn("Clean now",()=>Confirm(selected),true);
         void Update()
         {
             long bytes=selected.Sum(c=>c.Bytes);
-            TitleLine.Text=Size(bytes)+" selected";
+            TitleLine.Text=(apps?"Microsoft app caches  ·  ":"")+Size(bytes)+" selected";
             clean.IsEnabled=selected.Count>0;
             clean.Content="Clean now  ·  "+Size(bytes);
             CleanButton.Content="Clean now  ·  "+Size(bytes);
@@ -76,9 +91,26 @@ public partial class Main
         }
         Update();
         Subtitle.Text="Clean now permanently deletes the checked files after confirmation. No Recycle Bin. Optional items start unchecked.";
-        if(response!=null)ContentList.Children.Add(new Border{Background=BrushOf("#173C42"),CornerRadius=new(9),Padding=new(12),Margin=new(0,0,4,10),Child=Label(response,"#BFF5EB",14)});
-        var recommendations=downloads.Concat(ai.Where(x=>x.Plan!=null)).OrderBy(x=>x.Kind!="Safe").ThenByDescending(x=>x.Bytes).ToList();
-        if(recommendations.Count==0)ContentList.Children.Add(Label("No eligible files found. Check AI storage for recent or active caches."));
+        if(!apps&&response!=null)ContentList.Children.Add(new Border{Background=BrushOf("#173C42"),CornerRadius=new(9),Padding=new(12),Margin=new(0,0,4,10),Child=Label(response,"#BFF5EB",14)});
+        if(apps)
+        {
+            Subtitle.Text="Only verified web, code and graphics caches. Cookies, IndexedDB, Service Worker and offline data are excluded. Exit busy apps and refresh.";
+            Actions.Children.Add(Btn("All suggestions",()=>ShowPage("Smart Agent")));
+            Actions.Children.Add(Btn("Refresh caches",RefreshApps));
+        }
+        else
+        {
+            var card=new DockPanel();
+            var review=Btn("Review app caches",()=>ShowPage("App caches"));
+            DockPanel.SetDock(review,Dock.Right);card.Children.Add(review);
+            var info=new StackPanel();
+            info.Children.Add(Label("Microsoft app caches","#77EBD1",16));
+            info.Children.Add(Label($"{Size(AppPlans().Sum(c=>c.Bytes))} eligible   ·   {Size(microsoft.Where(r=>r.Plan==null).Sum(r=>r.Bytes))} paused","#C3D0E2",13));
+            card.Children.Add(info);
+            ContentList.Children.Add(new Border{Background=BrushOf("#17383D"),CornerRadius=new(10),Margin=new(0,0,6,10),Padding=new(14),Child=card});
+        }
+        var recommendations=(apps?microsoft:downloads.Concat(microsoft.Where(x=>x.Plan!=null)).Concat(ai.Where(x=>x.Plan!=null))).OrderBy(x=>x.Kind!="Safe").ThenByDescending(x=>x.Bytes).ToList();
+        if(recommendations.Count==0)ContentList.Children.Add(Label(apps?"No supported Microsoft caches found.":"No eligible files found. Check app caches for paused groups."));
         foreach(var row in recommendations)
         {
             var plan=row.Plan;
@@ -90,8 +122,8 @@ public partial class Main
             if(plan!=null)
             {
                 var cb=new CheckBox{Content=heading,IsChecked=selected.Contains(plan),FontSize=14,FontWeight=FontWeights.SemiBold};
-                cb.Checked+=(_,_)=>{if(!selected.Contains(plan))selected.Add(plan);Update();};
-                cb.Unchecked+=(_,_)=>{selected.Remove(plan);Update();};
+                cb.Checked+=(_,_)=>{if(!selected.Contains(plan))selected.Add(plan);if(!all.Contains(plan))all.Add(plan);Update();};
+                cb.Unchecked+=(_,_)=>{selected.Remove(plan);if(apps)all.Remove(plan);Update();};
                 head.Children.Add(cb);
             }
             else head.Children.Add(Label(heading+"   ·   Paused","#FFCA76",14));
@@ -99,6 +131,7 @@ public partial class Main
             if(plan!=null)stack.Children.Add(Label(Safety.IsWhatsApp(plan)?Path.Combine(plan.Root,plan.Category):Safety.RuleFor(plan)!=null?plan.Root:row.Path,"#94ABCA",11));
             ContentList.Children.Add(new Border{Background=BrushOf("#1C2B41"),CornerRadius=new(9),Margin=new(0,0,4,7),Padding=new(12,9,12,9),Child=stack});
         }
+        if(apps){Actions.Children.Add(clean);return;}
         ContentList.Children.Add(Label("Review separately  ·  excluded from cleaning","#FFCA76",15));
         var last=store.Read<Dictionary<string,long>>(@"disk:C:\");
         if(last.Count==0)ContentList.Children.Add(Label("Scan C drive to find database logs, virtual disks and system storage.","#A6B7D0"));
