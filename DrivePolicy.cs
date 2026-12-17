@@ -62,6 +62,35 @@ static class DrivePolicy
         ("hiberfil.sys","Hibernation and Fast Startup state. Use Windows power settings to manage it."),
         ("swapfile.sys","Windows-managed paging storage. Manual removal can destabilize applications.")
     ];
+    // Only the manual drive review uses this override. Automatic scans always use Describe.
+#if FIXTURES
+    internal static bool TestAdmin;
+    internal static bool Elevated=>TestAdmin;
+#else
+    internal static bool Elevated
+    {
+        get
+        {
+            using var user=System.Security.Principal.WindowsIdentity.GetCurrent();
+            return new System.Security.Principal.WindowsPrincipal(user).IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator);
+        }
+    }
+#endif
+    internal static bool AdminPath(string path)
+    {
+        if(!path.StartsWith(@"C:\",StringComparison.OrdinalIgnoreCase)||path.Length<=3||path.AsSpan(3).Contains(':')
+            ||Path.GetFullPath(path)!=path||path[3..].Split('\\').Any(p=>p.Length==0||p.EndsWith('.')||p.EndsWith(' ')))return false;
+#if FIXTURES
+        if(!Within(path,Safety.Fixture)||path==Safety.Fixture)return false;
+#endif
+        return !Within(Environment.ProcessPath??"",path);
+    }
+    public static DriveRisk Review(string path,bool folder)
+    {
+        var normal=Describe(path,folder);
+        if(!Elevated||!AdminPath(path))return normal;
+        return normal.CanDelete?normal:new(true,"Administrator override. "+normal.Reason+" Permanent deletion can cause data loss or make Windows unbootable.");
+    }
     public static DriveRisk Describe(string path,bool folder)
     {
         DriveRisk Stop(string reason)=>new(false,reason);

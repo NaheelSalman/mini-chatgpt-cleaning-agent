@@ -105,9 +105,22 @@ public partial class Main
             if(row.Blocked is string reason)details.Children.Add(Label(reason,"#FFCA76"));
             else
             {
-                var action=Btn($"Review shrink to {row.Target:N0} MiB",()=>ReviewLog(row),true);
-                action.HorizontalAlignment=HorizontalAlignment.Left;action.Margin=new(0,8,0,0);
-                details.Children.Add(action);
+                var controls=new WrapPanel{Margin=new(0,8,0,0)};
+                var input=new TextBox{Width=82,Text=row.Suggested.ToString(),MaxLength=10,Margin=new(8,0,8,0),ToolTip="Requested log file size, in MB"};
+                controls.Children.Add(Label("Target MB"));
+                controls.Children.Add(input);
+                controls.Children.Add(Btn("Suggested",()=>input.Text=row.Suggested.ToString()));
+                controls.Children.Add(Btn("Maximum shrink",()=>input.Text="1"));
+                var review=Btn("Review shrink…",()=>{if(long.TryParse(input.Text,out var n)&&row.ValidTarget(n))ReviewLog(row,n);},true);
+                controls.Children.Add(review);details.Children.Add(controls);
+                var note=Label("","#FFCA76",12);details.Children.Add(note);
+                void Validate()
+                {
+                    review.IsEnabled=long.TryParse(input.Text,out var n)&&row.ValidTarget(n);
+                    note.Text=!review.IsEnabled?$"Enter a target between 1 and {row.SizeMB-1:N0} MB.":
+                        n<row.Suggested?"Aggressive target. SQL Server may stop early. Future growth can stall writes.":"SQL Server determines the final size at a virtual log boundary.";
+                }
+                input.TextChanged+=(_,_)=>Validate();Validate();
             }
             list.Add(new Border{Child=details,Background=BrushOf("#1C2B41"),Padding=new(12),CornerRadius=new(8),Margin=new(0,0,5,7)});
         }
@@ -137,23 +150,23 @@ public partial class Main
         _=>"The database or log may have changed. Rescan before retrying."
     };
 
-    void ReviewLog(LogInfo log)
+    void ReviewLog(LogInfo log,long target)
     {
         if(job!=null||log.Blocked!=null||!sqlResults.Contains(log))return;
         timer.Stop();
         try
         {
-            string text=$"{sqlProfile?.Server} • {log.Database}\nTransaction log • {log.Name}\nCurrent {log.SizeMB:N0} MiB   →   Target {log.Target:N0} MiB\n\nOnly inactive log space at the end can be returned. Actual savings may be smaller. The recovery model stays unchanged.\n\nProceed only after checking backups and confirming this was unusual growth. {(log.Legacy?"Low priority is unavailable. Use a maintenance window with no other connections.":"Low priority reduces blocking.")} Brief locks and future regrowth are possible. Other connections will never be forcibly closed.\n\nAttempt this one-time shrink?";
+            string text=$"{sqlProfile?.Server} • {log.Database}\nTransaction log • {log.Name}\nCurrent {log.SizeMB:N0} MiB   →   Target {target:N0} MB\n\nOnly inactive log space at the end can be returned. A very small target may cause repeated regrowth or delays. Actual savings may be smaller. The recovery model stays unchanged.\n\nProceed only after checking backups and confirming this was unusual growth. {(log.Legacy?"Low priority is unavailable. Use a maintenance window with no other connections.":"Low priority reduces blocking.")} Brief locks and future regrowth are possible. Other connections will never be forcibly closed.\n\nAttempt this one-time shrink?";
             if(MessageBox.Show(this,text,"Confirm SQL log shrink",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
             Run(async ct=>{
                 sqlResults.Clear();
                 Report("Rechecking SQL activity","Verifying the log and checking for competing sessions");
-                store.Log($"Requested {(log.Legacy?"idle-only":"low-priority")} shrink · {log.Database} · {log.Name} · {log.SizeMB} to {log.Target} MiB");
+                store.Log($"Requested {(log.Legacy?"idle-only":"low-priority")} shrink · {log.Database} · {log.Name} · {log.SizeMB} to {target} MB");
                 sqlFeedback="Interrupted. Rescan to verify the current log size.";
                 try
                 {
-                    var after=await Task.Run(()=>SqlLogs.Shrink(log,sqlProfile,ct),ct);
-                    sqlFeedback=$"{log.Database} · {log.SizeMB:N0} → {after.SizeMB:N0} MiB. "+(after.SizeMB<log.SizeMB?$"Log reduced by {log.SizeMB-after.SizeMB:N0} MiB.":"No reduction. SQL Server retained the space.");
+                    var after=await Task.Run(()=>SqlLogs.Shrink(log,sqlProfile,ct,target),ct);
+                    sqlFeedback=$"{log.Database} · Requested {target:N0} MB · Actual {log.SizeMB:N0} → {after.SizeMB:N0} MiB. "+(after.SizeMB<log.SizeMB?$"Log reduced by {log.SizeMB-after.SizeMB:N0} MiB.":"No reduction. SQL Server retained the space.");
                 }
                 catch(Exception ex) when(ex is SqlException or InvalidOperationException){sqlFeedback=ExplainSql(ex);}
                 finally{store.Log("SQL maintenance · "+sqlFeedback);Status.Text=sqlFeedback;}

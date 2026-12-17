@@ -1,7 +1,7 @@
 namespace MiniCleaner;
 
 record DriveEntry(Stamp Identity,bool Folder);
-record DrivePlan(Storage[] Roots,DriveEntry[] Entries)
+record DrivePlan(Storage[] Roots,DriveEntry[] Entries,bool Administrator)
 {
     public long Bytes=>Entries.Where(e=>!e.Folder).Sum(e=>e.Identity.Size);
 }
@@ -27,7 +27,7 @@ static partial class Safety
         catch{return true;}
 #endif
     }
-    static DrivePlan Collect(Storage[] roots,Handles pins,bool commit,CancellationToken ct,Action<string,int>? progress)
+    static DrivePlan Collect(Storage[] roots,Handles pins,bool commit,bool admin,CancellationToken ct,Action<string,int>? progress)
     {
         var apps=roots.Where(x=>DrivePolicy.Installed(x.Path)).Select(x=>Path.Combine(DrivePolicy.Programs,Path.GetRelativePath(DrivePolicy.Programs,x.Path).Split('\\')[0])).Distinct().ToArray();
 #if !FIXTURES
@@ -56,11 +56,11 @@ static partial class Safety
         {
             ct.ThrowIfCancellationRequested();
             if(depth>128)throw new IOException("Folder nesting is too deep. Select a smaller folder.");
-            var risk=DrivePolicy.Describe(path,folder);
+            var risk=admin?DrivePolicy.Review(path,folder):DrivePolicy.Describe(path,folder);
             if(!risk.CanDelete)throw new IOException($"{risk.Reason}  {path}");
             var stamp=pins.Pin(path,folder,folder&&commit);
-            if(File.GetAttributes(path).HasFlag(FileAttributes.Hidden))throw new IOException("Hidden item blocked: "+path);
-            if(DrivePolicy.Within(path,@"C:\Temp")&&Math.Max(stamp.Created,stamp.Modified)>=DateTime.UtcNow.AddDays(-1).ToFileTimeUtc())
+            if(!admin&&File.GetAttributes(path).HasFlag(FileAttributes.Hidden))throw new IOException("Hidden item blocked: "+path);
+            if(!admin&&DrivePolicy.Within(path,@"C:\Temp")&&Math.Max(stamp.Created,stamp.Modified)>=DateTime.UtcNow.AddDays(-1).ToFileTimeUtc())
                 throw new IOException("C:\\Temp contains recent work. Only items older than 24 hours can be removed.");
             if(folder)
             {
@@ -75,7 +75,7 @@ static partial class Safety
         {
             ct.ThrowIfCancellationRequested();
             bool folder=row.Kind is "Folder" or "Largest";
-            if(!DrivePolicy.Describe(row.Path,folder).CanDelete)throw new IOException("Protected path: "+row.Path);
+            if(!(admin?DrivePolicy.Review(row.Path,folder):DrivePolicy.Describe(row.Path,folder)).CanDelete)throw new IOException("Protected path: "+row.Path);
             if(!selected.Add(row.Path))throw new IOException("Repeated selection.");
             for(var p=Directory.GetParent(row.Path);p?.Parent!=null;p=p.Parent)
             {
@@ -89,17 +89,19 @@ static partial class Safety
             if(count-oldCount!=row.Count||bytes-oldBytes!=row.Bytes||latest!=row.Latest)
                 throw new IOException($"Changed since scan. Rescan {row.Path}.");
         }
-        return new(ordered,entries.ToArray());
+        return new(ordered,entries.ToArray(),admin);
     }
     public static DrivePlan PrepareDrive(Storage[] roots,CancellationToken ct,Action<string,int>? progress=null)
     {
-        using var pins=new Handles(false);
-        return Collect(roots,pins,false,ct,progress);
+        bool admin=DrivePolicy.Elevated;
+        using var pins=new Handles(false,admin);
+        return Collect(roots,pins,false,admin,ct,progress);
     }
     public static void DeleteDrive(DrivePlan approved,CancellationToken ct,Action<string,int> progress)
     {
-        using var pins=new Handles(true);
-        var check=Collect(approved.Roots,pins,true,ct,null);
+        if(approved.Administrator!=DrivePolicy.Elevated)throw new IOException("Permission level changed. Review the selection again.");
+        using var pins=new Handles(true,approved.Administrator);
+        var check=Collect(approved.Roots,pins,true,approved.Administrator,ct,null);
         if(!check.Entries.SequenceEqual(approved.Entries))throw new IOException("Contents changed after review. Rescan before deleting.");
         int done=0;
         foreach(var entry in check.Entries)
@@ -107,7 +109,7 @@ static partial class Safety
             ct.ThrowIfCancellationRequested();
             var saved=entry.Identity;
             var handle=pins.Opened[saved.Path];
-            var now=Inspect(handle,saved.Path,entry.Folder);
+            var now=Inspect(handle,saved.Path,entry.Folder,approved.Administrator);
             // Removing children changes the parent's timestamp. The pinned directory
             // must still be the same object and Windows only removes it when empty.
             if(now.Volume!=saved.Volume||now.Id!=saved.Id||(!entry.Folder&&now!=saved))

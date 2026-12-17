@@ -52,9 +52,9 @@ Open **Review → SQL logs → Connect and scan**. Windows authentication is the
 
 Detailed inspection requires server activity visibility. Shrink also requires database ownership or sysadmin rights. The legacy query paths were tested on isolated SQL Server 2025 LocalDB. Older server builds and TLS configurations have not been individually verified.
 
-A log file's allocated size is not the reclaimable amount. Use a one-time shrink after abnormal growth and verified backups. Avoid recurring shrink and regrowth. An active request, open transaction, required backup or other reuse wait prevents the operation. The cleaner rechecks the same log file immediately before execution. It only tries to release inactive virtual log files from the end, retains at least 1 GiB, half the file and twice current usage as target limits, and skips estimated reductions under 256 MiB. SQL Server chooses the actual boundary.
+A log file's allocated size is not the reclaimable amount. Use a one-time shrink after abnormal growth and verified backups. Avoid recurring shrink and regrowth. An active request, open transaction, required backup or other reuse wait prevents the operation. The cleaner rechecks the same log file immediately before execution. Enter a **Target MB** from 1 to just below the current log size. For example, enter **100** to request a 100 MB log from a 10 GB allocation. **Maximum shrink** requests 1 MB. **Suggested** restores the app's starting value. Review the target before confirming. A small target may force costly regrowth. SQL Server can release only unused virtual log files at the end and decides the final size. The report compares the target and actual sizes.
 
-The operation uses DBCC SHRINKFILE with TRUNCATEONLY. SQL Server 2022 and later use WAIT_AT_LOW_PRIORITY with ABORT_AFTER_WAIT = SELF. Use a maintenance window for older servers. Brief locks and performance impact remain possible. No connections are forcibly closed and no recovery settings change. There is no raw log deletion, automatic log backup, weekly shrink or bulk shrink. Rescan after any timeout or cancellation. See [Microsoft's SQL Server shrink guidance](https://learn.microsoft.com/en-us/sql/t-sql/database-console-commands/dbcc-shrinkfile-transact-sql?view=sql-server-ver16).
+The operation uses DBCC SHRINKFILE with the selected integer target. SQL Server 2022 and later use WAIT_AT_LOW_PRIORITY with ABORT_AFTER_WAIT = SELF. Use a maintenance window for older servers. Brief locks and performance impact remain possible. No connections are forcibly closed and no recovery settings change. There is no raw log deletion, automatic log backup, weekly shrink or bulk shrink. Rescan after any timeout or cancellation. See [Microsoft's SQL Server shrink guidance](https://learn.microsoft.com/en-us/sql/t-sql/database-console-commands/dbcc-shrinkfile-transact-sql?view=sql-server-ver16).
 
 ## Review and clean
 
@@ -65,6 +65,12 @@ The operation uses DBCC SHRINKFILE with TRUNCATEONLY. SQL Server 2022 and later 
 - Weekly cleanup is off by default. Enabling it explicitly authorizes permanent deletion of eligible included categories every seven days, initially with a 30-day minimum age. The app checks while running, including in the tray. A missed check runs when reopened. Active owners or unverifiable files cause skips.
 - History shows the most recent 1,000 events. C-drive free-space change is measured before and after cleanup. Other programs writing to disk can affect it. Logical file sizes can differ from allocated space.
 - Settings, previous scan totals by path and history stay in %LOCALAPPDATA%\MiniChatGPTCleaner\cleaner.db. These persist across upgrades and uninstall.
+
+## Administrator deletion
+
+Exit any running copy in the tray. Right-click MiniCleaner.exe and choose **Run as administrator**. Check the **ADMINISTRATOR** banner on the C drive page. This allows manual review of normally restricted paths, including hidden files and system locations. It does not expand automatic cleanup. Check the listed contents and type **DELETE** to authorize permanent removal.
+
+**Removing system files can prevent startup and destroy data.** Use SQL logs for database maintenance. Windows access controls remain in force. Drive roots, links, offline placeholders, busy applications, read-only or locked files and changed selections can still block removal. No ownership changes, process termination or permission resets occur.
 
 ## Storage tools
 

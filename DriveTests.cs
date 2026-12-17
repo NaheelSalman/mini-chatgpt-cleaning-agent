@@ -4,6 +4,31 @@ static partial class Tests
 {
     static void DriveCases()
     {
+        string restricted=Directory.CreateDirectory(Path.Combine(Safety.Fixture,".restricted")).FullName;
+        string hidden=Path.Combine(restricted,"settings.dat");
+        File.WriteAllText(hidden,"disposable");
+        File.SetAttributes(hidden,FileAttributes.Hidden|FileAttributes.System);
+        var special=new Scanner(default).Disk(Safety.Fixture).Single(r=>r.Kind=="Folder"&&r.Path==restricted);
+        Assert(!DrivePolicy.Review(restricted,true).CanDelete,"standard mode blocks restricted folder");
+        DrivePolicy.TestAdmin=true;
+        Assert(DrivePolicy.Review(restricted,true).CanDelete&&!DrivePolicy.Describe(restricted,true).CanDelete
+            &&!DrivePolicy.Review(@"C:\",true).CanDelete&&!DrivePolicy.Review(@"C:\Windows",true).CanDelete,"admin fixture scope and normal rules isolated");
+        var elevatedPlan=Safety.PrepareDrive([special],default);
+        DrivePolicy.TestAdmin=false;
+        try{Safety.DeleteDrive(elevatedPlan,default,(_,_)=>{});throw new Exception("Permission mismatch allowed");}catch(IOException){}
+        Assert(File.Exists(hidden),"administrator token required at commit");
+        DrivePolicy.TestAdmin=true;
+        try
+        {
+            using(var locked=File.Open(hidden,FileMode.Open,FileAccess.Read,FileShare.None))
+            {
+                try{Safety.DeleteDrive(elevatedPlan,default,(_,_)=>{});throw new Exception("Locked file allowed");}catch(IOException){}
+            }
+            Assert(File.Exists(hidden),"administrator respects exclusive locks");
+            Safety.DeleteDrive(elevatedPlan,default,(_,_)=>{});
+            Assert(!Directory.Exists(restricted),"administrator removal of hidden fixture tree");
+        }
+        finally{DrivePolicy.TestAdmin=false;}
         string editor=Path.Combine(DrivePolicy.Programs,"Microsoft VS Code");
         Directory.CreateDirectory(Path.Combine(editor,"resources"));
         File.WriteAllText(Path.Combine(editor,"Code.exe"),"fixture");

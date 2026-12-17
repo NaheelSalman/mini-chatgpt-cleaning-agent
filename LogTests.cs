@@ -52,16 +52,16 @@ static class LogTests
                 }
                 finally{Exec(client,"ROLLBACK; CHECKPOINT;");}
                 var ready=SqlLogs.Scan(null,default).Logs.Single();
-                var after=SqlLogs.Shrink(ready,null,default);
+                var after=SqlLogs.Shrink(ready,null,default,100);
                 Console.WriteLine(after);
                 if(after.SizeMB>=ready.SizeMB||after.Recovery!=ready.Recovery)throw new Exception("Shrink failed");
                 Exec(client,"IF (SELECT COUNT(*) FROM dbo.sample)<>1 THROW 51003,'Missing data',1;");
                 Console.WriteLine("PASS online shrink with existing connection, recovery and rows preserved");
                 var legacy=SqlLogs.Inspect(client,default,true);
                 client.Close();
-                var smaller=SqlLogs.Shrink(legacy,null,default);
+                var smaller=SqlLogs.Shrink(legacy,null,default,1);
                 if(smaller.SizeMB>=legacy.SizeMB)throw new Exception("Legacy shrink failed");
-                Console.WriteLine("PASS legacy SQL syntax on isolated idle database");
+                Console.WriteLine($"PASS legacy SQL maximum shrink requested 1 MB, reached {smaller.SizeMB} MB");
             }
             finally{Exec(master,"DROP DATABASE MiniFixture");}
         }

@@ -8,17 +8,17 @@ record LogInfo(string Database,Guid FileGuid,int Id,string Name,long SizeMB,long
 {
 #if FIXTURES
     const long Floor=32;
-    const long Threshold=16;
 #else
     const long Floor=1024;
-    const long Threshold=256;
 #endif
     public long Target=>Math.Max(Floor,Math.Max(UsedMB*2,Math.Max((SizeMB+1)/2,SizeMB-TailMB)));
+    public long Suggested=>Target<SizeMB?Target:Math.Max(1,SizeMB/2);
+    public bool ValidTarget(long mb)=>mb>=1&&mb<SizeMB&&mb<=int.MaxValue;
     public string? Blocked=>Limited??(!Supported?"Requires a writable standalone user database with one online, growable log and sufficient permissions."
         :Busy?(Legacy?"Legacy SQL requires all other sessions in this database to disconnect first.":"Active request or transaction detected. Try again when idle.")
         :Reuse=="LOG_BACKUP"?"Log backup required. Use the normal database backup process, then rescan."
         :Reuse!="NOTHING"?"SQL Server reports "+Reuse+". Wait for log reuse before retrying."
-        :SizeMB-Target<Threshold?"Too little inactive space at the end of the log after retaining headroom.":null);
+        :SizeMB<=1||TailMB<=0?"No inactive log tail is currently available.":null);
 }
 
 sealed class SqlProfile(string server,SqlCredential? login,bool mandatory,bool trust,string database="")
@@ -168,28 +168,30 @@ static class SqlLogs
         return (rows.OrderByDescending(x=>x.SizeMB).ToList(),names.Count-rows.Count);
     }
 
-    public static LogInfo Shrink(LogInfo approved,SqlProfile? profile,CancellationToken ct)
+    public static LogInfo Shrink(LogInfo approved,SqlProfile? profile,CancellationToken ct,long? requestedMB=null)
     {
         if(approved.Blocked!=null)throw new InvalidOperationException(approved.Blocked);
+        long target=requestedMB??approved.Suggested;
+        if(!approved.ValidTarget(target))throw new ArgumentOutOfRangeException(nameof(requestedMB));
         using var db=Open(approved.Database,profile,ct);
         var current=Inspect(db,ct,approved.Legacy);
         if(current.Blocked!=null)throw new InvalidOperationException(current.Blocked);
         if(current.Legacy!=approved.Legacy||current.FileGuid!=approved.FileGuid||current.SizeMB!=approved.SizeMB||current.Id!=approved.Id||
-           current.Target!=approved.Target||current.Recovery!=approved.Recovery||current.Name!=approved.Name)
+           !current.ValidTarget(target)||current.Recovery!=approved.Recovery||current.Name!=approved.Name)
             throw new InvalidOperationException("Log changed. Scan again.");
         // DBCC accepts integer literals. Never interpolate database names or file names.
         string sql=Checks(current.Legacy)+"""
 
             IF @ok<>1 OR @busy<>0 OR @reuse<>N'NOTHING' OR @guid<>@expected OR @id<>@file
-               OR @mb<>@original OR @used*2>@target OR @mb-@tail>@target
+               OR @mb<>@original OR @target<1 OR @target>=@mb OR @tail<=0
                OR @ok IS NULL OR @busy IS NULL OR @reuse IS NULL OR @guid IS NULL OR @used IS NULL OR @tail IS NULL
                 THROW 51002,'Log changed or database became busy. No shrink attempted.',1;
-            """+FormattableString.Invariant($"\nDBCC SHRINKFILE ({current.Id}, {current.Target}, TRUNCATEONLY) WITH ")+(current.Legacy?"NO_INFOMSGS;":"WAIT_AT_LOW_PRIORITY (ABORT_AFTER_WAIT = SELF), NO_INFOMSGS;");
+            """+FormattableString.Invariant($"\nDBCC SHRINKFILE ({current.Id}, {target}) WITH ")+(current.Legacy?"NO_INFOMSGS;":"WAIT_AT_LOW_PRIORITY (ABORT_AFTER_WAIT = SELF), NO_INFOMSGS;");
         using var cmd=Command(db,sql,10);
         cmd.Parameters.Add("@expected",SqlDbType.UniqueIdentifier).Value=approved.FileGuid;
         cmd.Parameters.Add("@file",SqlDbType.Int).Value=approved.Id;
         cmd.Parameters.Add("@original",SqlDbType.BigInt).Value=approved.SizeMB;
-        cmd.Parameters.Add("@target",SqlDbType.BigInt).Value=approved.Target;
+        cmd.Parameters.Add("@target",SqlDbType.BigInt).Value=target;
         cmd.ExecuteNonQueryAsync(ct).GetAwaiter().GetResult();
         return Inspect(db,ct,approved.Legacy);
     }

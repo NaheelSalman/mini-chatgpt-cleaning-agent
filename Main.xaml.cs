@@ -14,7 +14,7 @@ public partial class Main:Window
     public static void MainEntry()
     {
         using var gate=new Mutex(true,@"Local\MiniChatGPTCleaner",out bool first);
-        if(!first){MessageBox.Show("Mini Cleaner is already running. Open it from the system tray.");return;}
+        if(!first){MessageBox.Show("Mini Cleaner is already running. To change administrator privileges, exit the current copy from the tray before reopening.");return;}
         System.Windows.Media.RenderOptions.ProcessRenderMode=System.Windows.Interop.RenderMode.SoftwareOnly;
         try{new Application().Run(new Main());}
         catch(Exception ex){MessageBox.Show(ex.Message,"Mini Cleaner");}
@@ -60,7 +60,7 @@ public partial class Main:Window
         tray.ContextMenuStrip.Items.Add("Scan storage",null,(_,_)=>{Reveal();if(job==null)Quick(null,null);});
         tray.ContextMenuStrip.Items.Add("Exit",null,(_,_)=>Close());
         Loaded+=(_,_)=>{RefreshDrive();timer.Start();Quick(null,null);};
-        timer.Tick+=(_,_)=>{RefreshDrive();if(opt.Weekly&&DateTime.UtcNow>=opt.Next&&job==null)Run(Weekly);};
+        timer.Tick+=(_,_)=>{RefreshDrive();if(opt.Weekly&&!DrivePolicy.Elevated&&DateTime.UtcNow>=opt.Next&&job==null)Run(Weekly);};
         Closing+=(_,e)=>{if(job!=null){e.Cancel=true;closing=true;job.Cancel();return;}
             timer.Stop();ClearSql();tray.Visible=false;tray.Dispose();store.Save("options",opt);store.Dispose();};
     }
@@ -109,7 +109,7 @@ public partial class Main:Window
         var safe=agentSelection??SafePlans();
         CleanButton.Content="Clean now  ·  "+Size(safe.Sum(x=>x.Bytes));
         CleanButton.IsEnabled=job==null&&safe.Count>0;
-        Mode.Text=opt.Weekly?"Weekly enabled":"Manual only";
+        Mode.Text=DrivePolicy.Elevated?"Admin · Manual only":opt.Weekly?"Weekly enabled":"Manual only";
         Link.Text="Avyra  ·  "+advice.Status;Link.ToolTip=advice.Detail;
         Totals.Children.Clear();
         foreach(string k in Kinds)

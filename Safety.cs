@@ -63,19 +63,19 @@ static partial class Safety
 
     public const FileAttributes Unsafe = FileAttributes.ReparsePoint|FileAttributes.Offline|FileAttributes.System|FileAttributes.Encrypted|FileAttributes.SparseFile|(FileAttributes)0x440000;
     static long Join(uint hi,uint lo)=>((long)hi<<32)|lo;
-    static Stamp Inspect(SafeFileHandle h,string path,bool folder)
+    static Stamp Inspect(SafeFileHandle h,string path,bool folder,bool manualAdmin=false)
     {
         var buf=new StringBuilder(1024);
         if(h.IsInvalid || !GetFileInformationByHandle(h,out var i) || GetFinalPathNameByHandleW(h,buf,1024,0) is 0 or >=1024
             || !string.Equals(buf.ToString(),@"\\?\"+path,StringComparison.OrdinalIgnoreCase)
-            || ((FileAttributes)i.Attr & Unsafe)!=0 || ((i.Attr&16)!=0)!=folder
+            || ((FileAttributes)i.Attr & (manualAdmin?FileAttributes.ReparsePoint|FileAttributes.Offline|(FileAttributes)0x440000:Unsafe))!=0 || ((i.Attr&16)!=0)!=folder
             || (!folder && (i.Links!=1 || (i.Attr&1)!=0))) throw new IOException("Unsafe path, link or lock");
         return new(path,i.Volume,(ulong)Join(i.IH,i.IL),Join(i.SH,i.SL),Join(i.CH,i.CL),Join(i.MH,i.ML));
     }
     public static Stamp ReadIdentity(SafeFileHandle h,string path)=>Inspect(h,path,false);
 
     // Keep directory handles open without delete sharing. Delete only through the validated file handle.
-    sealed class Handles(bool commit):IDisposable
+    sealed class Handles(bool commit,bool manualAdmin=false):IDisposable
     {
         public readonly Dictionary<string,SafeFileHandle> Opened=new(StringComparer.OrdinalIgnoreCase);
         public Stamp Pin(string path,bool dir,bool deleteDirectory=false)
@@ -84,7 +84,7 @@ static partial class Safety
             if(Opened.ContainsKey(path))throw new IOException("Repeated or overlapping path.");
             var h=CreateFileW(path,commit&&(!dir||deleteDirectory)?0x10080u:0x80u,dir?3u:commit?0u:7u,0,3,0x02200000,0);
             Opened.Add(path,h);
-            return Inspect(h,path,dir);
+            return Inspect(h,path,dir,manualAdmin);
         }
         public void Dispose(){foreach(var h in Opened.Values) h.Dispose();}
     }

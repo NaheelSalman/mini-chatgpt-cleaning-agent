@@ -14,6 +14,8 @@ public partial class Main
         CleanButton.IsEnabled=false;
         TitleLine.Text=diskRoot;TitleLine.TextTrimming=TextTrimming.CharacterEllipsis;TitleLine.ToolTip=diskRoot;
         Subtitle.Text=diskInfo.Length==0?"Scan C: or open a personal folder. Read each warning before selecting anything.":diskInfo;
+        if(DrivePolicy.Elevated)Subtitle.Text="ADMINISTRATOR  ·  Manual deletion can remove protected files. "+Subtitle.Text;
+        else Subtitle.Text+="  Run as administrator to review protected paths.";
         var toolbar=new WrapPanel();
         var locations=new ComboBox{Width=155,Padding=new(5),Margin=new(0,0,7,7)};
         locations.Items.Add("Open a folder…");
@@ -23,7 +25,7 @@ public partial class Main
         locations.SelectionChanged+=(_,_)=>{if(locations.SelectedIndex>0)Drive(places[locations.SelectedIndex-1]);};
         toolbar.Children.Add(locations);
         var direct=disk.Where(x=>x.Kind is "Folder" or "File").ToList();
-        if(direct.Count>0&&DrivePolicy.Describe(diskRoot,true).CanDelete)
+        if(direct.Count>0&&DrivePolicy.Review(diskRoot,true).CanDelete)
         {
             var current=new Storage(diskRoot,"Folder",direct.Sum(x=>x.Bytes),direct.Sum(x=>x.Count),direct.Max(x=>x.Latest),"");
             var removeFolder=Btn("Delete this folder…",()=>ReviewDrive([current]));
@@ -77,7 +79,7 @@ public partial class Main
         if(all.Count==0)ContentList.Children.Add(Label("No items in this view. Choose another view above."));
         foreach(var row in all.Skip(drivePage*Batch).Take(Batch))
         {
-            var policy=DrivePolicy.Describe(row.Path,Folder(row));
+            var policy=DrivePolicy.Review(row.Path,Folder(row));
             var card=new StackPanel();
             var head=new DockPanel();
             var size=Label(Size(row.Bytes),"#E4EDFC",14);size.FontWeight=FontWeights.SemiBold;
@@ -113,18 +115,30 @@ public partial class Main
     {
         var popup=new Window{Owner=this,Title="Review permanent deletion",Width=Math.Min(760,SystemParameters.WorkArea.Width),Height=Math.Min(610,SystemParameters.WorkArea.Height),WindowStartupLocation=WindowStartupLocation.CenterOwner,Background=BrushOf("#101927"),Foreground=System.Windows.Media.Brushes.White};
         var dock=new DockPanel{Margin=new(20)};
-        var header=Label($"Permanently remove {plan.Entries.Count(x=>!x.Folder):N0} files and {plan.Entries.Count(x=>x.Folder):N0} folders ({Size(plan.Bytes)})?\nThis bypasses the Recycle Bin. There is no undo.","#FFBC85",16);
+        var warning=plan.Administrator?"ADMINISTRATOR · System and application files can be removed. This can prevent startup or destroy databases.\n":"";
+        var header=Label(warning+$"Permanently remove {plan.Entries.Count(x=>!x.Folder):N0} files and {plan.Entries.Count(x=>x.Folder):N0} folders ({Size(plan.Bytes)})?\nThis bypasses the Recycle Bin. There is no undo.","#FFBC85",16);
         DockPanel.SetDock(header,Dock.Top);dock.Children.Add(header);
         var actions=new WrapPanel{Margin=new(0,10,0,0)};
         var cancel=Btn("Cancel",()=>popup.DialogResult=false);cancel.IsCancel=true;cancel.IsDefault=true;
         var proceed=Btn("Delete permanently",()=>popup.DialogResult=true);proceed.Background=BrushOf("#AE3544");proceed.IsEnabled=false;
         var acknowledge=new CheckBox{Content=plan.Roots.Any(x=>DrivePolicy.Installed(x.Path))?"I understand the app may stop working.":plan.Roots.Any(x=>DrivePolicy.IsGemini(x.Path))?"I accept Gemini history and settings loss.":"I understand these files will be lost.",Margin=new(0,7,16,0)};
-        acknowledge.Checked+=(_,_)=>proceed.IsEnabled=true;
-        acknowledge.Unchecked+=(_,_)=>proceed.IsEnabled=false;
-        actions.Children.Add(acknowledge);actions.Children.Add(cancel);actions.Children.Add(proceed);
+        if(plan.Administrator)
+        {
+            var typed=new TextBox{Width=110,Margin=new(8,0,16,0),MaxLength=6};
+            typed.TextChanged+=(_,_)=>proceed.IsEnabled=typed.Text=="DELETE";
+            actions.Children.Add(Label("Type DELETE to confirm","#FFBC85",14));
+            actions.Children.Add(typed);
+        }
+        else
+        {
+            acknowledge.Checked+=(_,_)=>proceed.IsEnabled=true;
+            acknowledge.Unchecked+=(_,_)=>proceed.IsEnabled=false;
+            actions.Children.Add(acknowledge);
+        }
+        actions.Children.Add(cancel);actions.Children.Add(proceed);
         DockPanel.SetDock(actions,Dock.Bottom);dock.Children.Add(actions);
-        var notes=plan.Roots.Select(x=>x.Path+"\n"+DrivePolicy.Describe(x.Path,Folder(x)).Reason);
-        var types=plan.Entries.Where(x=>!x.Folder).GroupBy(e=>DrivePolicy.Describe(e.Identity.Path,false).Reason)
+        var notes=plan.Roots.Select(x=>x.Path+"\n"+DrivePolicy.Review(x.Path,Folder(x)).Reason);
+        var types=plan.Entries.Where(x=>!x.Folder).GroupBy(e=>DrivePolicy.Review(e.Identity.Path,false).Reason)
             .Select(g=>$"{g.Count():N0} files  ·  {g.Key}");
         var paths=plan.Entries.Select(x=>(x.Folder?"Folder  ":"File  ")+x.Identity.Path);
         dock.Children.Add(new TextBox{Text=string.Join("\n\n",notes)+"\n\n"+string.Join("\n",types)+"\n\nALL INCLUDED PATHS\n"+string.Join("\n",paths),
@@ -165,7 +179,7 @@ public partial class Main
             {
                 if(approved)
                 {
-                    store.Log($"Manual drive removal · {removed:N0} entries removed · requested "+string.Join(" | ",selection.Select(s=>s.Path)));
+                    store.Log($"{(DrivePolicy.Elevated?"Administrator":"Manual")} drive removal · {removed:N0} entries removed · requested "+string.Join(" | ",selection.Select(s=>s.Path)));
                     disk.Clear();marked.Clear();duplicates.Clear();dupeInfo="";
                     diskInfo="Results cleared after the removal attempt. Scan again for current sizes.";
                 }

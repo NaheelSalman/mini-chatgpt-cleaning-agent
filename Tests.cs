@@ -87,6 +87,8 @@ static partial class Tests
         File.Delete(mediaPath);
         for(var d=new DirectoryInfo(waCache);d.FullName!=root;d=d.Parent!)d.Delete();
         var logSample=new LogInfo("test",Guid.NewGuid(),2,"log",8192,1024,6000,"FULL","NOTHING",false,true);
+        var big=logSample with{SizeMB=10240};
+        Assert(big.ValidTarget(100)&&big.ValidTarget(1)&&!big.ValidTarget(0)&&!big.ValidTarget(10240),"10 GB log accepts 100 MB and maximum shrink");
         Assert(logSample.Blocked==null&&logSample.Target==4096,"SQL target retains headroom");
         Assert((logSample with{Reuse="LOG_BACKUP"}).Blocked!=null&&(logSample with{TailMB=0}).Blocked!=null
             &&(logSample with{Busy=true}).Blocked!=null&&(logSample with{Supported=false}).Blocked!=null,"SQL guard conditions");
