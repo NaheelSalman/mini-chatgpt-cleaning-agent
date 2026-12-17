@@ -57,7 +57,7 @@ public partial class Main
         Add("Server name",server);Add("Authentication",auth);Add("User name",login);Add("Password",password);
         Add("Database name",database);Add("Encrypt",encrypt);Add("",trustServer);
         list.Add(new Border{Background=BrushOf("#19283C"),CornerRadius=new(10),Padding=new(13,8,13,8),Child=fields});
-        list.Add(Label("Local SQL Server only. Passwords are kept in memory until sign-out or exit. Optional encryption allows unencrypted traffic after login.","#AEC2DD",12));
+        list.Add(Label("Local instances include .\\SQLEXPRESS and (localdb)\\MSSQLLocalDB. Passwords stay in memory. Optional encryption permits unencrypted traffic after login.","#AEC2DD",12));
         void Connect()
         {
             if(job!=null)return;
@@ -100,7 +100,8 @@ public partial class Main
         {
             var details=new StackPanel();
             details.Children.Add(Label($"{row.Database}   ·   {row.SizeMB:N0} MiB","#EEF4FF",16));
-            details.Children.Add(Label($"{row.Name}   ·   {row.Recovery}   ·   {row.UsedMB:N0} MiB used   ·   {row.TailMB:N0} MiB inactive at end","#B3C8E6",12));
+            details.Children.Add(Label(row.Limited!=null?$"{row.Recovery} · Reuse wait: {row.Reuse}":$"{row.Name}   ·   {row.Recovery}   ·   {row.UsedMB:N0} MiB used   ·   {row.TailMB:N0} MiB inactive at end","#B3C8E6",12));
+            if(row.Legacy&&row.Limited==null)details.Children.Add(Label("Legacy mode · idle database only · low-priority locking unavailable","#FFCA76",12));
             if(row.Blocked is string reason)details.Children.Add(Label(reason,"#FFCA76"));
             else
             {
@@ -142,12 +143,12 @@ public partial class Main
         timer.Stop();
         try
         {
-            string text=$"{sqlProfile?.Server} • {log.Database}\nTransaction log • {log.Name}\nCurrent {log.SizeMB:N0} MiB   →   Target {log.Target:N0} MiB\n\nOnly inactive log space at the end can be returned. Actual savings may be smaller. The recovery model stays unchanged.\n\nProceed only after checking backups and confirming this was unusual growth. Low priority reduces blocking, but brief locks and future regrowth are possible. Other connections will never be forcibly closed.\n\nAttempt this one-time shrink?";
+            string text=$"{sqlProfile?.Server} • {log.Database}\nTransaction log • {log.Name}\nCurrent {log.SizeMB:N0} MiB   →   Target {log.Target:N0} MiB\n\nOnly inactive log space at the end can be returned. Actual savings may be smaller. The recovery model stays unchanged.\n\nProceed only after checking backups and confirming this was unusual growth. {(log.Legacy?"Low priority is unavailable. Use a maintenance window with no other connections.":"Low priority reduces blocking.")} Brief locks and future regrowth are possible. Other connections will never be forcibly closed.\n\nAttempt this one-time shrink?";
             if(MessageBox.Show(this,text,"Confirm SQL log shrink",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
             Run(async ct=>{
                 sqlResults.Clear();
-                Report("Rechecking SQL activity","Verifying the log and waiting for a low-priority operation");
-                store.Log($"Requested low-priority shrink · {log.Database} · {log.Name} · {log.SizeMB} to {log.Target} MiB");
+                Report("Rechecking SQL activity","Verifying the log and checking for competing sessions");
+                store.Log($"Requested {(log.Legacy?"idle-only":"low-priority")} shrink · {log.Database} · {log.Name} · {log.SizeMB} to {log.Target} MiB");
                 sqlFeedback="Interrupted. Rescan to verify the current log size.";
                 try
                 {

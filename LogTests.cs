@@ -33,6 +33,12 @@ static class LogTests
                 Exec(client,"CREATE TABLE dbo.sample(id int); INSERT INTO dbo.sample VALUES(1); CHECKPOINT;");
                 var local=new SqlProfile(Environment.MachineName,null,false,false,"MiniFixture");
                 var row=SqlLogs.Scan(local,default).Logs.Single();
+                if(SqlLogs.Basic(client,default).Blocked==null)throw new Exception("Basic mode allowed shrink");
+                using(var observer=SqlLogs.Open("MiniFixture",null,default))
+                {
+                    if(!SqlLogs.Inspect(observer,default,true).Busy)throw new Exception("Legacy idle session guard failed");
+                }
+                Console.WriteLine("PASS basic mode and legacy idle connection guard");
                 if(row.Database!="MiniFixture")throw new Exception("Database filter failed");
                 Console.WriteLine("PASS database name and optional encryption");
                 Console.WriteLine(row);
@@ -51,6 +57,11 @@ static class LogTests
                 if(after.SizeMB>=ready.SizeMB||after.Recovery!=ready.Recovery)throw new Exception("Shrink failed");
                 Exec(client,"IF (SELECT COUNT(*) FROM dbo.sample)<>1 THROW 51003,'Missing data',1;");
                 Console.WriteLine("PASS online shrink with existing connection, recovery and rows preserved");
+                var legacy=SqlLogs.Inspect(client,default,true);
+                client.Close();
+                var smaller=SqlLogs.Shrink(legacy,null,default);
+                if(smaller.SizeMB>=legacy.SizeMB)throw new Exception("Legacy shrink failed");
+                Console.WriteLine("PASS legacy SQL syntax on isolated idle database");
             }
             finally{Exec(master,"DROP DATABASE MiniFixture");}
         }

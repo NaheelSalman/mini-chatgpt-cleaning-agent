@@ -17,11 +17,19 @@ public partial class Main
         var toolbar=new WrapPanel();
         var locations=new ComboBox{Width=155,Padding=new(5),Margin=new(0,0,7,7)};
         locations.Items.Add("Open a folder…");
-        var places=DrivePolicy.Areas.Append(Safety.Home).Where(Directory.Exists).ToArray();
-        foreach(var loc in places)locations.Items.Add(loc==Safety.Home?"User profile":Path.GetFileName(loc));
+        var places=DrivePolicy.Areas.Append(Safety.Home).Append(DrivePolicy.Programs).Where(Directory.Exists).ToArray();
+        foreach(var loc in places)locations.Items.Add(loc==Safety.Home?"User profile":loc==DrivePolicy.Programs?"Installed apps":Path.GetFileName(loc));
         locations.SelectedIndex=0;
         locations.SelectionChanged+=(_,_)=>{if(locations.SelectedIndex>0)Drive(places[locations.SelectedIndex-1]);};
         toolbar.Children.Add(locations);
+        var direct=disk.Where(x=>x.Kind is "Folder" or "File").ToList();
+        if(direct.Count>0&&DrivePolicy.Describe(diskRoot,true).CanDelete)
+        {
+            var current=new Storage(diskRoot,"Folder",direct.Sum(x=>x.Bytes),direct.Sum(x=>x.Count),direct.Max(x=>x.Latest),"");
+            var removeFolder=Btn("Delete this folder…",()=>ReviewDrive([current]));
+            removeFolder.Foreground=BrushOf("#FFB6BE");
+            toolbar.Children.Add(removeFolder);
+        }
         Actions.Children.Add(Btn("Scan C drive",()=>Drive(@"C:\"),true));
         if(disk.Any(x=>x.Kind=="Personal file"))Actions.Children.Add(Btn("Personal files",()=>{driveView=4;drivePage=0;Render();}));
         if(Directory.GetParent(diskRoot) is DirectoryInfo parent)Actions.Children.Add(Btn("Up",()=>Drive(parent.FullName)));
@@ -39,7 +47,7 @@ public partial class Main
         if(disk.Count==0)
         {
             ContentList.Children.Add(Label("What can I remove?","#67E6C3",16));
-            ContentList.Children.Add(Label("Choose items inside your Downloads, Desktop, Documents, Pictures, Music or Videos folders, or old items in C:\\Temp. Other locations remain available for inspection. Deletion bypasses the Recycle Bin.","#C2D3EF"));
+            ContentList.Children.Add(Label("Choose items inside your Downloads, Desktop, Documents, Pictures, Music or Videos folders, or old items in C:\\Temp. Choose Installed apps to review per-user installations. Manual removal may break the app. Deletion bypasses the Recycle Bin.","#C2D3EF"));
             return;
         }
         var tiles=disk.Where(r=>r.Kind is "File" or "Folder"&&r.Bytes>0).Take(16).ToList();
@@ -110,7 +118,7 @@ public partial class Main
         var actions=new WrapPanel{Margin=new(0,10,0,0)};
         var cancel=Btn("Cancel",()=>popup.DialogResult=false);cancel.IsCancel=true;cancel.IsDefault=true;
         var proceed=Btn("Delete permanently",()=>popup.DialogResult=true);proceed.Background=BrushOf("#AE3544");proceed.IsEnabled=false;
-        var acknowledge=new CheckBox{Content=plan.Roots.Any(x=>DrivePolicy.IsGemini(x.Path))?"I accept Gemini history and settings loss.":"I understand these files will be lost.",Margin=new(0,7,16,0)};
+        var acknowledge=new CheckBox{Content=plan.Roots.Any(x=>DrivePolicy.Installed(x.Path))?"I understand the app may stop working.":plan.Roots.Any(x=>DrivePolicy.IsGemini(x.Path))?"I accept Gemini history and settings loss.":"I understand these files will be lost.",Margin=new(0,7,16,0)};
         acknowledge.Checked+=(_,_)=>proceed.IsEnabled=true;
         acknowledge.Unchecked+=(_,_)=>proceed.IsEnabled=false;
         actions.Children.Add(acknowledge);actions.Children.Add(cancel);actions.Children.Add(proceed);

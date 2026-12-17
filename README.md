@@ -1,6 +1,15 @@
-# Mini ChatGPT Cleaning Agent
+# Mini Cleaner · Codex storage cleanup for Windows
 
-A Windows x64 desktop widget for reviewing disk usage, understanding folder risks and removing selected files permanently. Built by NaheelSalman with GPT-6.3 Astra (Medium).
+**Codex taking up space on C:? See what grew before you delete anything.**
+
+A long-running Codex workspace can accumulate session history, generated images, attachments, logs and caches. Deleting the whole `.codex` folder can cost you conversations, credentials and configuration. Mini Cleaner shows which categories consume space, how they changed since the last scan, and what you can safely review for cleanup.
+
+- **Find the growth.** Compare ChatGPT and Codex storage by category, size and age.
+- **Keep your work.** Sessions, attachments, memories and generated files stay out of automatic cleanup.
+- **Clean verified caches.** Review exact paths, close the owning app, then choose permanent removal. If nothing qualifies, the widget shows zero.
+- **Investigate a full drive.** Check developer downloads, installed applications and large files when AI storage alone doesn't explain the problem.
+
+Built by NaheelSalman with GPT-6.3 Astra (Medium) for Windows x64.
 
 **[Download the latest release](https://github.com/NaheelSalman/mini-chatgpt-cleaning-agent/releases/latest)** · [Noncommercial license](LICENSE)
 
@@ -33,11 +42,19 @@ The Windows Store version of WhatsApp is checked during every local scan. Exit W
 
 ## SQL Server transaction logs
 
-Open **Review → SQL logs → Connect and scan**. Windows authentication is the default. For SQL authentication enter your authorized login and password. Encryption defaults to Optional with Trust server certificate unchecked. Server name accepts this computer's name, localhost, a dot, or a local named instance. Keep **<default>** to use the login's default database and inspect accessible user databases, or type one database name. Optional encryption permits unencrypted traffic after login. Choose Mandatory when the instance has an appropriate certificate. The password stays in memory for this session. Sign out or exit to discard it. SQL inspection is independent of Avyra. Only accessible, online user databases are inspected. Reading current activity requires server state and server performance state visibility. Shrink is offered only to a database owner or sysadmin on SQL Server 2022 or later.
+Open **Review → SQL logs → Connect and scan**. Windows authentication is the default. For SQL authentication enter your authorized login and password. Encryption defaults to Optional with Trust server certificate unchecked. Server name accepts this computer's name, localhost, a dot, or a local named instance. Keep **<default>** to use the login's default database and inspect accessible user databases, or type one database name. Optional encryption permits unencrypted traffic after login. Choose Mandatory when the instance has an appropriate certificate. The password stays in memory for this session. Sign out or exit to discard it. SQL inspection is independent of Avyra. Only accessible, online user databases are inspected. Try .\SQLEXPRESS or (localdb)\MSSQLLocalDB for local named instances.
+
+| Server capability | Available actions |
+| --- | --- |
+| SQL Server 2022 and newer | Inspect and request low-priority shrink when eligible |
+| SQL Server 2016 SP2 through 2019 with the required log metadata | Inspect and request a one-time shrink only when other sessions are disconnected |
+| Earlier versions or insufficient metadata permissions | Read allocated log sizes where supported. No shrink |
+
+Detailed inspection requires server activity visibility. Shrink also requires database ownership or sysadmin rights. The legacy query paths were tested on isolated SQL Server 2025 LocalDB. Older server builds and TLS configurations have not been individually verified.
 
 A log file's allocated size is not the reclaimable amount. Use a one-time shrink after abnormal growth and verified backups. Avoid recurring shrink and regrowth. An active request, open transaction, required backup or other reuse wait prevents the operation. The cleaner rechecks the same log file immediately before execution. It only tries to release inactive virtual log files from the end, retains at least 1 GiB, half the file and twice current usage as target limits, and skips estimated reductions under 256 MiB. SQL Server chooses the actual boundary.
 
-The operation uses DBCC SHRINKFILE with TRUNCATEONLY, WAIT_AT_LOW_PRIORITY and ABORT_AFTER_WAIT = SELF. Brief locks and performance impact remain possible. No connections are forcibly closed and no recovery settings change. There is no raw log deletion, automatic log backup, weekly shrink or bulk shrink. Rescan after any timeout or cancellation. See [Microsoft's SQL Server shrink guidance](https://learn.microsoft.com/en-us/sql/t-sql/database-console-commands/dbcc-shrinkfile-transact-sql?view=sql-server-ver16).
+The operation uses DBCC SHRINKFILE with TRUNCATEONLY. SQL Server 2022 and later use WAIT_AT_LOW_PRIORITY with ABORT_AFTER_WAIT = SELF. Use a maintenance window for older servers. Brief locks and performance impact remain possible. No connections are forcibly closed and no recovery settings change. There is no raw log deletion, automatic log backup, weekly shrink or bulk shrink. Rescan after any timeout or cancellation. See [Microsoft's SQL Server shrink guidance](https://learn.microsoft.com/en-us/sql/t-sql/database-console-commands/dbcc-shrinkfile-transact-sql?view=sql-server-ver16).
 
 ## Review and clean
 
@@ -53,7 +70,9 @@ The operation uses DBCC SHRINKFILE with TRUNCATEONLY, WAIT_AT_LOW_PRIORITY and A
 
 Open **Review → C drive** and scan the drive or choose a personal folder. Use **Personal files** for the largest 100 candidate files, or browse direct contents, large files and largest folders. Use **Delete…** for one item, or check items and choose **Delete selected**. The Selected items view shows the current group. Changing folders or starting another drive scan clears selections after the scan completes.
 
-The scanner uses local rules for common Windows, database and application directories. Unknown files carry a warning rather than a claim that they are disposable. Removal is manual, permanent and separate from weekly cleanup. An explicit exception allows manual removal of your profile's **.gemini** directory. Choose **Open a folder → User profile** and locate .gemini. Exit Gemini and Antigravity first. Removing this folder can permanently erase agent histories, instructions, connections and configuration. Other protection checks still apply. Outside this exception, only items under the current user's local Downloads, Desktop, Documents, Pictures, Videos and Music directories, plus C:\Temp items older than 24 hours, are eligible. Keep a separate backup of anything you need.
+The scanner uses local rules for common Windows, database and application directories. Unknown files carry a warning rather than a claim that they are disposable. Removal is manual, permanent and separate from weekly cleanup. An explicit exception allows manual removal of your profile's **.gemini** directory. Choose **Open a folder → User profile** and locate .gemini. Exit Gemini and Antigravity first. Removing this folder can permanently erase agent histories, instructions, connections and configuration. Other protection checks still apply. **Review → C drive → Open a folder → Installed apps** lets you manually remove individual components under your own AppData\Local\Programs. Removing Code.exe, resources or locales can break VS Code. Prefer the Windows uninstaller to remove an entire installation. Selected other local application data can be reviewed manually. System files, protected databases, other users' profiles and sensitive stores remain restricted.
+
+You can also remove items under the current user's local Downloads, Desktop, Documents, Pictures, Videos and Music directories, plus C:\Temp items older than 24 hours. Keep a separate backup of anything you need.
 
 Review the exact paths and types before accepting. A folder includes all descendants. Links, locked files, hidden items, protected data, changed contents and unavailable entries can prevent the entire selection from passing preflight. A batch must fit within 8,192 open handles including parent folders. Once deletion starts, cancellation or an error can leave partial results. Completed deletions cannot be reversed. Rescan to refresh the listing.
 
@@ -72,4 +91,3 @@ The default endpoint is loopback HTTP on port 37631 at /mcp. Set the port to 0 t
 Install the .NET 10 SDK on Windows and run `dotnet run -c Release` for a local build. No installer tooling is needed for this route.
 
 Run .\build.ps1 in PowerShell with the .NET 10 SDK and Inno Setup 6 installed. The script builds and runs the fixture-only test executable, publishes the portable binary and packages a separate self-contained build. Test mode replaces eligible cleanup roots with a unique temporary folder. Production builds contain no test-mode runtime switch. For the optional SQL integration test, run the Debug fixture executable with the argument **sql** on a machine with SQL Server 2022 or newer LocalDB. This creates an isolated, randomly named instance, tests a busy and an idle connection, then drops the disposable database and removes the instance.
-

@@ -17,6 +17,14 @@ static class DrivePolicy
 #else
     internal static readonly string Gemini=Path.Combine(Safety.Home,".gemini");
 #endif
+    internal static string UserLocal=>
+#if FIXTURES
+        Path.Combine(Safety.Fixture,"AppData","Local");
+#else
+        Safety.Local;
+#endif
+    internal static string Programs=>Path.Combine(UserLocal,"Programs");
+    internal static bool Installed(string path)=>Within(path,Programs)&&!path.Equals(Programs,StringComparison.OrdinalIgnoreCase);
     internal static bool IsGemini(string path)=>Within(path,Gemini);
     static readonly (string Prefix,string Note)[] Protected=[
         (@"Windows\WinSxS","Windows component store. Removing components can prevent Windows updates, repair or startup. Use Windows Storage settings."),
@@ -87,6 +95,19 @@ static class DrivePolicy
         if(parts.Any(p=>p is ".ssh" or ".gnupg" or ".aws" or ".azure" or ".kube" or ".env"))return Stop("Credentials or environment settings. Removal may break access or deployments.");
         if(parts.Any(p=>p.StartsWith("onedrive")||p is "dropbox" or "google drive" or "icloudphotos"))return Stop("Synced storage. Deletions may propagate to other devices. Use the sync client's space-saving controls.");
         if(parts.Contains(".nuget"))return Stop("NuGet packages and configuration. Deleting can break offline builds. Smart Agent handles HTTP cache separately.");
+        if(Installed(path))
+        {
+            string app=Path.GetRelativePath(Programs,path).Split('\\')[0];
+            if(app.Equals("MiniChatGPTCleaner",StringComparison.OrdinalIgnoreCase)||Within(Environment.ProcessPath??"",path))
+                return Stop("Mini Cleaner is running here. Close it and use its uninstaller.");
+            string damage=name switch{
+                "code.exe"=>"The VS Code launcher will be lost. Shortcuts and the code command may stop working.",
+                "locales"=>"Removing language resources can break translations or prevent the application from starting.",
+                "resources"=>"Removing bundled application code and assets can break startup and built-in features.",
+                _=>"This is part of an installed application. Removing it can break startup, features, updates or uninstall."
+            };
+            return new(true,app+" · "+damage+" Close the app first. Use Settings → Apps to uninstall it completely.");
+        }
         if(parts.Contains(".vscode"))return Stop("VS Code extensions or workspace configuration. Manage them from VS Code.");
         if(parts.Contains("appdata"))
         {
@@ -104,6 +125,9 @@ static class DrivePolicy
             if(parts.Contains("chrome")||parts.Contains("edge")||parts.Contains("firefox"))return Stop("Browser data can include saved sessions, profiles, passwords and bookmarks. Use the browser's clearing options.");
             if(parts.Contains("temp"))return Stop("Temporary application work. Removing active files can lose unsaved edits or interrupt installation. Use Windows Storage settings.");
             if(parts.Contains("packages"))return Stop("Store app data can include local databases and sign-in sessions. Removing it can reset applications.");
+            if(Within(path,UserLocal)&&!Within(path,Programs)&&Path.GetRelativePath(UserLocal,path).Contains('\\')
+                &&!parts.Any(p=>p is "microsoft" or "openai" or "credentials" or "connecteddevicesplatform" or "comms" or "identityservice" or "isolatedstorage" or "google" or "bravesoftware" or "mozilla" or "microsoftedge" ||p.StartsWith('.')))
+                return new(true,"Local application data. Removal can reset settings, sign you out, or erase unsynced changes. Close the app and verify your backup.");
             return Stop("Application settings and saved state. Deletion can reset software or lose unsynchronized work.");
         }
         foreach(var rule in Protected)

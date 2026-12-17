@@ -29,6 +29,22 @@ static partial class Safety
     }
     static DrivePlan Collect(Storage[] roots,Handles pins,bool commit,CancellationToken ct,Action<string,int>? progress)
     {
+        var apps=roots.Where(x=>DrivePolicy.Installed(x.Path)).Select(x=>Path.Combine(DrivePolicy.Programs,Path.GetRelativePath(DrivePolicy.Programs,x.Path).Split('\\')[0])).Distinct().ToArray();
+#if !FIXTURES
+        if(apps.Length>0)
+        {
+            try
+            {
+                using var query=new System.Management.ManagementObjectSearcher("SELECT ExecutablePath FROM Win32_Process");
+                using var processes=query.Get();
+                foreach(System.Management.ManagementObject process in processes)
+                using(process)
+                    if(process["ExecutablePath"] is string exe&&apps.Any(root=>DrivePolicy.Within(exe,root)))
+                        throw new IOException("Close the installed application before removing its components.");
+            }
+            catch(System.Management.ManagementException){throw new IOException("Unable to verify application activity.");}
+        }
+#endif
         if(roots.Any(x=>DrivePolicy.IsGemini(x.Path))&&GeminiActive())throw new IOException("Close Gemini and Antigravity first. Their activity must be verifiably idle.");
         if(roots.Length==0)throw new IOException("Select an item first.");
         List<DriveEntry> entries=[];

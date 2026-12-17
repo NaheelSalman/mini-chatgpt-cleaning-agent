@@ -4,7 +4,7 @@ using Microsoft.Data.SqlClient;
 namespace MiniCleaner;
 
 record LogInfo(string Database,Guid FileGuid,int Id,string Name,long SizeMB,long UsedMB,long TailMB,
-               string Recovery,string Reuse,bool Busy,bool Supported)
+               string Recovery,string Reuse,bool Busy,bool Supported,bool Legacy=false,string? Limited=null)
 {
 #if FIXTURES
     const long Floor=32;
@@ -14,11 +14,11 @@ record LogInfo(string Database,Guid FileGuid,int Id,string Name,long SizeMB,long
     const long Threshold=256;
 #endif
     public long Target=>Math.Max(Floor,Math.Max(UsedMB*2,Math.Max((SizeMB+1)/2,SizeMB-TailMB)));
-    public string? Blocked=>!Supported?"Requires a writable standalone user database with one online, growable log and sufficient permissions."
-        :Busy?"Active request or transaction detected. Try again when idle."
+    public string? Blocked=>Limited??(!Supported?"Requires a writable standalone user database with one online, growable log and sufficient permissions."
+        :Busy?(Legacy?"Legacy SQL requires all other sessions in this database to disconnect first.":"Active request or transaction detected. Try again when idle.")
         :Reuse=="LOG_BACKUP"?"Log backup required. Use the normal database backup process, then rescan."
         :Reuse!="NOTHING"?"SQL Server reports "+Reuse+". Wait for log reuse before retrying."
-        :SizeMB-Target<Threshold?"Too little inactive space at the end of the log after retaining headroom.":null;
+        :SizeMB-Target<Threshold?"Too little inactive space at the end of the log after retaining headroom.":null);
 }
 
 sealed class SqlProfile(string server,SqlCredential? login,bool mandatory,bool trust,string database="")
@@ -32,7 +32,7 @@ sealed class SqlProfile(string server,SqlCredential? login,bool mandatory,bool t
     {
         var parts=server.Split('\\');
         return parts.Length<=2&&(parts[0].Equals(Environment.MachineName,StringComparison.OrdinalIgnoreCase)
-            ||parts[0].Equals("localhost",StringComparison.OrdinalIgnoreCase)||parts[0]==".")
+            ||parts[0].Equals("localhost",StringComparison.OrdinalIgnoreCase)||parts[0]=="."||parts[0].Equals("(local)",StringComparison.OrdinalIgnoreCase)||parts.Length==2&&parts[0].Equals("(localdb)",StringComparison.OrdinalIgnoreCase))
             &&(parts.Length==1||System.Text.RegularExpressions.Regex.IsMatch(parts[1],@"\A[a-zA-Z_][a-zA-Z0-9_$]{0,15}\z"));
     }
 }
@@ -62,16 +62,21 @@ static class SqlLogs
         try{connection.OpenAsync(ct).GetAwaiter().GetResult();return connection;}
         catch{connection.Dispose();throw;}
     }
-    const string Guard="""
+    const string Setup="""
         SET NOCOUNT ON;
         SET DEADLOCK_PRIORITY LOW;
         SET LOCK_TIMEOUT 500;
+        """;
+    static string Guard(bool legacy)=>Setup+"\n"+(legacy?"""
+        IF ISNULL(HAS_PERMS_BY_NAME(NULL,NULL,'VIEW SERVER STATE'),0)<>1
+            THROW 51001,'Server activity visibility is required to check for other users.',1;
+        """:"""
         IF CONVERT(int,SERVERPROPERTY('ProductMajorVersion')) < 16
             THROW 51000,'SQL Server 2022 or later is required for low priority shrink.',1;
         IF ISNULL(HAS_PERMS_BY_NAME(NULL,NULL,'VIEW SERVER STATE'),0)<>1 OR
            ISNULL(HAS_PERMS_BY_NAME(NULL,NULL,'VIEW SERVER PERFORMANCE STATE'),0)<>1
             THROW 51001,'Server activity visibility is required to check for other users.',1;
-        """;
+        """);
     const string Snapshot="""
 
         DECLARE @db int=DB_ID();
@@ -100,30 +105,51 @@ static class SqlLogs
         SELECT @tail=COALESCE(@mb-CEILING(MAX(vlf_begin_offset/1048576.0+vlf_size_mb)),0)
             FROM sys.dm_db_log_info(@db) WHERE file_id=@id AND vlf_active=1;
         """;
-    const string Read=Guard+Snapshot+"""
+    static string Checks(bool legacy)=>Guard(legacy)+Snapshot+(legacy?"""
+
+        IF EXISTS (SELECT 1 FROM sys.dm_exec_sessions WHERE is_user_process=1 AND session_id<>@@SPID AND database_id=@db)
+            SET @busy=1;
+        """:"");
+    static string Read(bool legacy)=>Checks(legacy)+"""
 
         SELECT @guid,@id,@logical,@mb,@used,@tail,@recovery,@reuse,@busy,@ok;
         """;
     static SqlCommand Command(SqlConnection db,string sql,int seconds=6)
         =>new(sql,db){CommandTimeout=seconds};
-    static LogInfo Inspect(SqlConnection db,CancellationToken ct)
+    static int Major(SqlConnection db)=>int.Parse(db.ServerVersion.Split('.')[0]);
+    internal static LogInfo Basic(SqlConnection db,CancellationToken ct)
     {
-        using var cmd=Command(db,Read);
+        using var cmd=Command(db,Setup+"\n"+"""
+            SELECT SUM(CONVERT(bigint,f.size))/128, d.recovery_model_desc,d.log_reuse_wait_desc
+            FROM sys.database_files f CROSS JOIN sys.databases d
+            WHERE f.type=1 AND d.database_id=DB_ID()
+            GROUP BY d.recovery_model_desc,d.log_reuse_wait_desc;
+            """);
+        using var reader=cmd.ExecuteReaderAsync(ct).GetAwaiter().GetResult();
+        if(!reader.Read())throw new InvalidOperationException("Log sizes unavailable.");
+        return new(db.Database,Guid.Empty,0,"All log files",reader.GetInt64(0),0,0,reader.GetString(1),reader.GetString(2),
+            false,false,Major(db)<16,"Size only. Detailed log metadata or server permissions are unavailable. Shrink disabled.");
+    }
+    internal static LogInfo Inspect(SqlConnection db,CancellationToken ct,bool forceLegacy=false)
+    {
+        if(Major(db)<13)return Basic(db,ct);
+        bool legacy=forceLegacy||Major(db)<16;
+        using var cmd=Command(db,Read(legacy));
         using var result=cmd.ExecuteReaderAsync(ct).GetAwaiter().GetResult();
         if(!result.Read()||Enumerable.Range(0,10).Any(result.IsDBNull))throw new InvalidOperationException("Incomplete log metadata.");
         return new(db.Database,result.GetGuid(0),result.GetInt32(1),result.GetString(2),result.GetInt64(3),result.GetInt64(4),
-            Math.Max(0,result.GetInt64(5)),result.GetString(6),result.GetString(7),result.GetBoolean(8),result.GetBoolean(9));
+            Math.Max(0,result.GetInt64(5)),result.GetString(6),result.GetString(7),result.GetBoolean(8),result.GetBoolean(9),legacy);
     }
     public static (List<LogInfo> Logs,int Skipped) Scan(SqlProfile? profile,CancellationToken ct,Action<string,string,long,long>? report=null)
     {
         List<string> names=[];
         using(var db=Open(profile?.Database??"",profile,ct))
-        using(var cmd=Command(db,Guard+"\nSELECT name FROM sys.databases WHERE database_id>4 AND state=0 AND source_database_id IS NULL AND HAS_DBACCESS(name)=1 AND user_access=0;"))
+        using(var cmd=Command(db,Setup+"\nSELECT name FROM sys.databases WHERE database_id>4 AND state=0 AND source_database_id IS NULL AND HAS_DBACCESS(name)=1 AND user_access=0;"))
         using(var reader=cmd.ExecuteReaderAsync(ct).GetAwaiter().GetResult())
             while(reader.Read())
             {
                 string name=reader.GetString(0);
-                if(string.IsNullOrEmpty(profile?.Database)||name.Equals(db.Database,StringComparison.Ordinal))names.Add(name);
+                if(string.IsNullOrEmpty(profile?.Database)||name.Equals(db.Database,StringComparison.OrdinalIgnoreCase))names.Add(name);
             }
         List<LogInfo> rows=[];
         int step=0;
@@ -131,7 +157,12 @@ static class SqlLogs
         {
             report?.Invoke("Inspecting SQL logs",name,step++,names.Count);
             ct.ThrowIfCancellationRequested();
-            try {using var db=Open(name,profile,ct);rows.Add(Inspect(db,ct));}
+            try
+            {
+                using var db=Open(name,profile,ct);
+                try{rows.Add(Inspect(db,ct));}
+                catch(Exception e) when(e is SqlException or InvalidOperationException){ct.ThrowIfCancellationRequested();rows.Add(Basic(db,ct));}
+            }
             catch(Exception ex) when(ex is SqlException or InvalidOperationException){ct.ThrowIfCancellationRequested();}
         }
         return (rows.OrderByDescending(x=>x.SizeMB).ToList(),names.Count-rows.Count);
@@ -141,25 +172,25 @@ static class SqlLogs
     {
         if(approved.Blocked!=null)throw new InvalidOperationException(approved.Blocked);
         using var db=Open(approved.Database,profile,ct);
-        var current=Inspect(db,ct);
+        var current=Inspect(db,ct,approved.Legacy);
         if(current.Blocked!=null)throw new InvalidOperationException(current.Blocked);
-        if(current.FileGuid!=approved.FileGuid||current.SizeMB!=approved.SizeMB||current.Id!=approved.Id||
+        if(current.Legacy!=approved.Legacy||current.FileGuid!=approved.FileGuid||current.SizeMB!=approved.SizeMB||current.Id!=approved.Id||
            current.Target!=approved.Target||current.Recovery!=approved.Recovery||current.Name!=approved.Name)
             throw new InvalidOperationException("Log changed. Scan again.");
         // DBCC accepts integer literals. Never interpolate database names or file names.
-        string sql=Guard+Snapshot+"""
+        string sql=Checks(current.Legacy)+"""
 
             IF @ok<>1 OR @busy<>0 OR @reuse<>N'NOTHING' OR @guid<>@expected OR @id<>@file
                OR @mb<>@original OR @used*2>@target OR @mb-@tail>@target
                OR @ok IS NULL OR @busy IS NULL OR @reuse IS NULL OR @guid IS NULL OR @used IS NULL OR @tail IS NULL
                 THROW 51002,'Log changed or database became busy. No shrink attempted.',1;
-            """+FormattableString.Invariant($"\nDBCC SHRINKFILE ({current.Id}, {current.Target}, TRUNCATEONLY) WITH WAIT_AT_LOW_PRIORITY (ABORT_AFTER_WAIT = SELF), NO_INFOMSGS;");
+            """+FormattableString.Invariant($"\nDBCC SHRINKFILE ({current.Id}, {current.Target}, TRUNCATEONLY) WITH ")+(current.Legacy?"NO_INFOMSGS;":"WAIT_AT_LOW_PRIORITY (ABORT_AFTER_WAIT = SELF), NO_INFOMSGS;");
         using var cmd=Command(db,sql,10);
         cmd.Parameters.Add("@expected",SqlDbType.UniqueIdentifier).Value=approved.FileGuid;
         cmd.Parameters.Add("@file",SqlDbType.Int).Value=approved.Id;
         cmd.Parameters.Add("@original",SqlDbType.BigInt).Value=approved.SizeMB;
         cmd.Parameters.Add("@target",SqlDbType.BigInt).Value=approved.Target;
         cmd.ExecuteNonQueryAsync(ct).GetAwaiter().GetResult();
-        return Inspect(db,ct);
+        return Inspect(db,ct,approved.Legacy);
     }
 }

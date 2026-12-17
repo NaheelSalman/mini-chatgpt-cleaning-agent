@@ -4,6 +4,16 @@ static partial class Tests
 {
     static void DriveCases()
     {
+        string editor=Path.Combine(DrivePolicy.Programs,"Microsoft VS Code");
+        Directory.CreateDirectory(Path.Combine(editor,"resources"));
+        File.WriteAllText(Path.Combine(editor,"Code.exe"),"fixture");
+        File.WriteAllText(Path.Combine(editor,"resources","app.js"),"fixture");
+        var components=new Scanner(default).Disk(editor).Where(s=>s.Kind is "Folder" or "File").ToArray();
+        Assert(components.Length==2&&components.All(x=>DrivePolicy.Describe(x.Path,x.Kind=="Folder").CanDelete),"review installed program components");
+        Assert(!DrivePolicy.Describe(DrivePolicy.Programs,true).CanDelete&&!DrivePolicy.Describe(Path.Combine(editor,"backup.ldf"),false).CanDelete,"protect program root and SQL files");
+        Safety.DeleteDrive(Safety.PrepareDrive(components,default),default,(_,_)=>{});
+        Assert(!Directory.EnumerateFileSystemEntries(editor).Any(),"manual installed file and folder removal");
+        for(var d=new DirectoryInfo(editor);d.FullName!=Safety.Fixture;d=d.Parent!)d.Delete();
         string gemini=DrivePolicy.Gemini;
         Directory.CreateDirectory(gemini);
         string marker=Path.Combine(gemini,".migrated");
