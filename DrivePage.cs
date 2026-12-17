@@ -8,6 +8,7 @@ public partial class Main
     readonly Dictionary<string,Storage> marked=new(StringComparer.OrdinalIgnoreCase);
     int drivePage,driveView;
     const int Batch=40;
+    bool driveScanned;
     static bool Folder(Storage x)=>x.Kind is "Folder" or "Largest";
     void DrivePage()
     {
@@ -15,7 +16,7 @@ public partial class Main
         TitleLine.Text=diskRoot;TitleLine.TextTrimming=TextTrimming.CharacterEllipsis;TitleLine.ToolTip=diskRoot;
         Subtitle.Text=diskInfo.Length==0?"Scan C: or open a personal folder. Read each warning before selecting anything.":diskInfo;
         if(DrivePolicy.Elevated)Subtitle.Text="ADMINISTRATOR  ·  Manual deletion can remove protected files. "+Subtitle.Text;
-        else Subtitle.Text+="  Run as administrator to review protected paths.";
+        else Subtitle.Text+="  Protected items ask for Windows approval only when you delete.";
         var toolbar=new WrapPanel();
         var locations=new ComboBox{Width=155,Padding=new(5),Margin=new(0,0,7,7)};
         locations.Items.Add("Open a folder…");
@@ -25,9 +26,9 @@ public partial class Main
         locations.SelectionChanged+=(_,_)=>{if(locations.SelectedIndex>0)Drive(places[locations.SelectedIndex-1]);};
         toolbar.Children.Add(locations);
         var direct=disk.Where(x=>x.Kind is "Folder" or "File").ToList();
-        if(direct.Count>0&&DrivePolicy.Review(diskRoot,true).CanDelete)
+        if(driveScanned&&DrivePolicy.Selectable(diskRoot,true).CanDelete)
         {
-            var current=new Storage(diskRoot,"Folder",direct.Sum(x=>x.Bytes),direct.Sum(x=>x.Count),direct.Max(x=>x.Latest),"");
+            var current=new Storage(diskRoot,"Folder",direct.Sum(x=>x.Bytes),direct.Sum(x=>x.Count),direct.Select(x=>x.Latest).DefaultIfEmpty(DateTime.MinValue).Max(),"");
             var removeFolder=Btn("Delete this folder…",()=>ReviewDrive([current]));
             removeFolder.Foreground=BrushOf("#FFB6BE");
             toolbar.Children.Add(removeFolder);
@@ -79,7 +80,7 @@ public partial class Main
         if(all.Count==0)ContentList.Children.Add(Label("No items in this view. Choose another view above."));
         foreach(var row in all.Skip(drivePage*Batch).Take(Batch))
         {
-            var policy=DrivePolicy.Review(row.Path,Folder(row));
+            var policy=DrivePolicy.Selectable(row.Path,Folder(row));
             var card=new StackPanel();
             var head=new DockPanel();
             var size=Label(Size(row.Bytes),"#E4EDFC",14);size.FontWeight=FontWeights.SemiBold;
@@ -111,9 +112,9 @@ public partial class Main
             ContentList.Children.Add(new Border{Child=card,Padding=new(12,10,12,8),CornerRadius=new(9),Margin=new(0,0,5,7),Background=BrushOf("#1B293E")});
         }
     }
-    bool ConfirmDrive(DrivePlan plan)
+    static bool ConfirmDrive(DrivePlan plan,Window owner,CancellationToken ct)
     {
-        var popup=new Window{Owner=this,Title="Review permanent deletion",Width=Math.Min(760,SystemParameters.WorkArea.Width),Height=Math.Min(610,SystemParameters.WorkArea.Height),WindowStartupLocation=WindowStartupLocation.CenterOwner,Background=BrushOf("#101927"),Foreground=System.Windows.Media.Brushes.White};
+        var popup=new Window{Owner=owner,Title="Review permanent deletion",Width=Math.Min(760,SystemParameters.WorkArea.Width),Height=Math.Min(610,SystemParameters.WorkArea.Height),WindowStartupLocation=WindowStartupLocation.CenterOwner,Background=BrushOf("#101927"),Foreground=System.Windows.Media.Brushes.White};
         var dock=new DockPanel{Margin=new(20)};
         var warning=plan.Administrator?"ADMINISTRATOR · System and application files can be removed. This can prevent startup or destroy databases.\n":"";
         var header=Label(warning+$"Permanently remove {plan.Entries.Count(x=>!x.Folder):N0} files and {plan.Entries.Count(x=>x.Folder):N0} folders ({Size(plan.Bytes)})?\nThis bypasses the Recycle Bin. There is no undo.","#FFBC85",16);
@@ -144,6 +145,7 @@ public partial class Main
         dock.Children.Add(new TextBox{Text=string.Join("\n\n",notes)+"\n\n"+string.Join("\n",types)+"\n\nALL INCLUDED PATHS\n"+string.Join("\n",paths),
             Margin=new(0,13,0,0),IsReadOnly=true,TextWrapping=TextWrapping.Wrap,VerticalScrollBarVisibility=ScrollBarVisibility.Auto});
         popup.Content=dock;
+        using var cancelDialog=ct.Register(()=>popup.Dispatcher.InvokeAsync(()=>{if(popup.IsVisible)popup.Close();}));
         return popup.ShowDialog()==true;
     }
     void ReviewDrive(Storage[] selection)
@@ -151,14 +153,14 @@ public partial class Main
         if(selection.Length==0||job!=null)return;
         Run(async ct=>{
             int removed=0;
-            bool approved=false;
+            bool approved=false,usedApproval=false;
             long free=new DriveInfo("C").AvailableFreeSpace;
             try
             {
                 Report("Checking the selection","Inspecting contents, links and protected files");
                 var plan=await Task.Run(()=>Safety.PrepareDrive(selection,ct,(path,n)=>Report("Checking the selection",$"{n:N0} entries · {path}")),ct);
                 ct.ThrowIfCancellationRequested();
-                if(!ConfirmDrive(plan)){Status.Text="Canceled. No files were removed.";return;}
+                if(!ConfirmDrive(plan,this,ct)){Status.Text="Canceled. No files were removed.";return;}
                 approved=true;
                 Report("Rechecking approved paths","Checking for changes and locked files");
                 var throttle=Stopwatch.StartNew();
@@ -170,6 +172,17 @@ public partial class Main
                 Status.Text=$"{removed:N0} entries removed. C: free space change {Size(new DriveInfo("C").AvailableFreeSpace-free)}.";
                 Notify("C drive",Status.Text);
             }
+            catch(UnauthorizedAccessException ex) when(!DrivePolicy.Elevated&&removed==0)
+            {
+                approved=false;
+                ct.ThrowIfCancellationRequested();
+                var outcome=await RequestAdministrator(selection,ex.Message,ct);
+                if(outcome==null){Status.Text="Administrator review stopped. Nothing deleted.";return;}
+                approved=true;
+                usedApproval=true;removed=outcome.Value;
+                Status.Text=$"{removed:N0} entries removed with approval. Free space change {Size(new DriveInfo("C").AvailableFreeSpace-free)}.";
+                Notify("C drive",Status.Text);
+            }
             catch(Exception e) when(e is IOException or UnauthorizedAccessException or ArgumentException or System.Security.SecurityException)
             {
                 Status.Text=$"Stopped · {removed:N0} removed. Review the selection.";
@@ -179,8 +192,8 @@ public partial class Main
             {
                 if(approved)
                 {
-                    store.Log($"{(DrivePolicy.Elevated?"Administrator":"Manual")} drive removal · {removed:N0} entries removed · requested "+string.Join(" | ",selection.Select(s=>s.Path)));
-                    disk.Clear();marked.Clear();duplicates.Clear();dupeInfo="";
+                    store.Log($"{(DrivePolicy.Elevated||usedApproval?"Administrator":"Manual")} drive removal · {removed:N0} entries removed · requested "+string.Join(" | ",selection.Select(s=>s.Path)));
+                    driveScanned=false;disk.Clear();marked.Clear();duplicates.Clear();dupeInfo="";
                     diskInfo="Results cleared after the removal attempt. Scan again for current sizes.";
                 }
             }

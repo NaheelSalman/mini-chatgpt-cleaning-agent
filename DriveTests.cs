@@ -10,10 +10,25 @@ static partial class Tests
         File.SetAttributes(hidden,FileAttributes.Hidden|FileAttributes.System);
         var special=new Scanner(default).Disk(Safety.Fixture).Single(r=>r.Kind=="Folder"&&r.Path==restricted);
         Assert(!DrivePolicy.Review(restricted,true).CanDelete,"standard mode blocks restricted folder");
+        Assert(DrivePolicy.Selectable(restricted,true).CanDelete&&!DrivePolicy.Selectable(@"C:\",true).CanDelete,"normal mode selects protected folder but not drive root");
+        try{Safety.PrepareDrive([special],default);throw new Exception("Missed elevation");}catch(ElevationRequired){}
+        try{Safety.PrepareElevatedReview([special],default);throw new Exception("Non-admin review");}catch(UnauthorizedAccessException){}
+        Assert(File.Exists(hidden),"normal review needs explicit administrator approval");
         DrivePolicy.TestAdmin=true;
         Assert(DrivePolicy.Review(restricted,true).CanDelete&&!DrivePolicy.Describe(restricted,true).CanDelete
             &&!DrivePolicy.Review(@"C:\",true).CanDelete&&!DrivePolicy.Review(@"C:\Windows",true).CanDelete,"admin fixture scope and normal rules isolated");
-        var elevatedPlan=Safety.PrepareDrive([special],default);
+        var request=System.Text.Json.JsonSerializer.Serialize(new[]{new Main.RequestedRoot(restricted,true)});
+        var name="MiniCleaner-test-"+Guid.NewGuid().ToString("N");
+        using var server=Main.Channel(name);
+        using var client=new System.IO.Pipes.NamedPipeClientStream(".",name,System.IO.Pipes.PipeDirection.InOut,System.IO.Pipes.PipeOptions.Asynchronous,System.Security.Principal.TokenImpersonationLevel.Anonymous);
+        var waiting=server.WaitForConnectionAsync();
+        client.Connect(3000);
+        Assert(waiting.Wait(3000)&&Main.GetNamedPipeClientProcessId(server.SafePipeHandle,out var id)&&id==Environment.ProcessId,"review channel verifies process identity");
+        using var writer=new StreamWriter(server,leaveOpen:true){AutoFlush=true};
+        using var reader=new StreamReader(client,leaveOpen:true);
+        writer.WriteLine(request);
+        var elevatedPlan=Safety.PrepareElevatedReview(Main.ParseRoots(reader.ReadLine()!),default);
+        Assert(elevatedPlan.Entries.Length==2&&elevatedPlan.Roots[0].Count==1,"administrator independently inspects entire folder");
         DrivePolicy.TestAdmin=false;
         try{Safety.DeleteDrive(elevatedPlan,default,(_,_)=>{});throw new Exception("Permission mismatch allowed");}catch(IOException){}
         Assert(File.Exists(hidden),"administrator token required at commit");
@@ -63,7 +78,7 @@ static partial class Tests
         Storage[] Rows()=>scan.Disk(root).Where(x=>x.Kind is "File" or "Folder").ToArray();
         void Block(Action action,string reason)
         {
-            try{action();}catch(IOException){Assert(File.Exists(file)&&File.Exists(other),reason);return;}
+            try{action();}catch(Exception e) when(e is IOException or ElevationRequired){Assert(File.Exists(file)&&File.Exists(other),reason);return;}
             throw new Exception("Did not stop "+reason);
         }
         var rows=Rows();

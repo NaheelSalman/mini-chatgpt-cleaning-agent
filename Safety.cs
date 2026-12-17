@@ -75,14 +75,19 @@ static partial class Safety
     public static Stamp ReadIdentity(SafeFileHandle h,string path)=>Inspect(h,path,false);
 
     // Keep directory handles open without delete sharing. Delete only through the validated file handle.
-    sealed class Handles(bool commit,bool manualAdmin=false):IDisposable
+    sealed class Handles(bool commit,bool manualAdmin=false,bool manualReview=false):IDisposable
     {
         public readonly Dictionary<string,SafeFileHandle> Opened=new(StringComparer.OrdinalIgnoreCase);
         public Stamp Pin(string path,bool dir,bool deleteDirectory=false)
         {
-            if (Opened.Count>=8192) throw new IOException("Too many entries to lock together. Select a smaller group.");
+            if (!manualReview&&Opened.Count>=8192) throw new IOException("Too many entries to lock together. Select a smaller group.");
             if(Opened.ContainsKey(path))throw new IOException("Repeated or overlapping path.");
             var h=CreateFileW(path,commit&&(!dir||deleteDirectory)?0x10080u:0x80u,dir?3u:commit?0u:7u,0,3,0x02200000,0);
+            if(h.IsInvalid&&Marshal.GetLastWin32Error()==5)
+            {
+                h.Dispose();
+                throw new UnauthorizedAccessException("Windows denied access to "+path);
+            }
             Opened.Add(path,h);
             return Inspect(h,path,dir,manualAdmin);
         }

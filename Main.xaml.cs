@@ -247,7 +247,7 @@ public partial class Main:Window
         var result=await Task.Run(()=>scan.Disk(root),ct);
         Report("Preparing drive report","Ranking files and folders and comparing the previous scan",1,1);
         marked.Clear();drivePage=driveView=0;
-        diskRoot=root;disk=result;
+        diskRoot=root;disk=result;driveScanned=true;
         diskBefore=store.Read<Dictionary<string,long>>("disk:"+root);
         store.Save("disk:"+root,result.DistinctBy(x=>x.Path).Take(250).ToDictionary(x=>x.Path,x=>x.Bytes));
         diskInfo=$"{Size(disk.Where(r=>r.Kind is "File" or "Folder").Sum(r=>r.Bytes))} logical · {scan.Visited:N0} files · {scan.Skipped:N0} skipped. Select a folder tile to explore.";
@@ -396,6 +396,7 @@ static class Program
 #if FIXTURES
         Tests.Run(args);
 #else
+        if(args.Length==2&&args[0]=="--review-as-admin"){MiniCleaner.Main.AdministratorReview(args[1]);return;}
         MiniCleaner.Main.MainEntry();
 #endif
     }

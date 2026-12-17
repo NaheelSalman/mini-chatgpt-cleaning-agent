@@ -85,6 +85,13 @@ static class DrivePolicy
 #endif
         return !Within(Environment.ProcessPath??"",path);
     }
+    // Selection is not authorization. Normal-mode commits still require Describe.
+    internal static DriveRisk Selectable(string path,bool folder)
+    {
+        if(!AdminPath(path))return new(false,"Drive roots, invalid paths and the running cleaner cannot be removed.");
+        var rule=Review(path,folder);
+        return rule.CanDelete?rule:new(true,"Administrator approval required. "+rule.Reason);
+    }
     public static DriveRisk Review(string path,bool folder)
     {
         var normal=Describe(path,folder);
