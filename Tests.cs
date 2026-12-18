@@ -173,6 +173,7 @@ static partial class Tests
                 }
                 while(window.Running)await Task.Delay(200);
                 Snap("widget");window.TestExpand();Snap("dashboard");
+                await window.TestParallel(()=>Snap("parallel"));
                 string area=DrivePolicy.Areas[0];
                 Directory.CreateDirectory(area);
                 string file=Path.Combine(area,"Download archive.zip");
@@ -200,14 +201,62 @@ static partial class Tests
 }
 public partial class Main
 {
-    public bool Running=>job!=null;
+    public async Task TestParallel(Action snapshot)
+    {
+        void Check(bool valid,string label)
+        {
+            if(!valid)throw new Exception(label);
+            Console.WriteLine("PASS "+label);
+        }
+        async Task WaitUntil(Func<bool> condition)
+        {
+            using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(8));
+            while(!condition())await Task.Delay(20,timeout.Token);
+        }
+        var release=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var sqlReady=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        ShowPage("C drive");
+        Run(async ct=>{
+            await Task.Run(async ()=>{
+                Report("Drive fixture","Disk only",3,10);
+                await release.Task.WaitAsync(ct);
+            },ct);
+            FinishText("Drive ready");
+        },"C drive");
+        ShowPage("SQL logs");
+        var form=connectionFields;
+        Check(form!=null&&Scroll.Visibility==Visibility.Visible,"SQL connection form available during drive scan");
+        Run(async ct=>{
+            await Task.Run(async ()=>{
+                Report("SQL fixture","SQL only",6,10);
+                sqlReady.SetResult();
+                await Task.Delay(Timeout.Infinite,ct);
+            },ct);
+        },"SQL logs");
+        await sqlReady.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await WaitUntil(()=>Stage.Text=="SQL fixture");
+        Check(running.Count==2&&WorkBar.Value==60&&!TraceBox.Text.Contains("Disk only"),"parallel SQL and drive progress isolated");
+        snapshot();
+        ShowPage("C drive");
+        await WaitUntil(()=>Stage.Text=="Drive fixture");
+        Check(WorkBar.Value==30&&!TraceBox.Text.Contains("SQL only"),"drive progress restored after tab switch");
+        ShowPage("SQL logs");
+        Quick(null,null);
+        await WaitUntil(()=>running.Count==1);
+        Check(running.ContainsKey("C drive")&&!running["C drive"].Stop.IsCancellationRequested,"cancel SQL without stopping drive scan");
+        Check(form==connectionFields&&ContentList.Children.Contains(form!),"SQL form retained across tabs");
+        release.SetResult();
+        await WaitUntil(()=>!Running);
+        Check(page=="SQL logs"&&ContentList.Children.Contains(form!)&&outcomes["C drive"]=="Drive ready","background completion preserves active form");
+    }
+    public bool Running=>running.Count>0;
     public void TestDrive(string path){page="C drive";Drive(path);}
     public void TestProgress()=>Run(async ct=>{
         Report("Listing drive contents",@"C:\");
         Report("Scanning top-level items",@"3 of 10 complete  ·  C:\Users",3,10);
         Report("Scanning top-level items",@"12,348 files · 5 skipped · C:\Users\Example\Downloads",3,10);
         await Task.Delay(950,ct);
-    });
+    },"C drive");
     public void TestExpand()=>Expand(this,new RoutedEventArgs());
 }
 #endif

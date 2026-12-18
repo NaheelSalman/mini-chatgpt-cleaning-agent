@@ -27,6 +27,12 @@ Open **dist/MiniCleaner.exe** on a machine with .NET Desktop Runtime 10 x64. **d
 
 Drag the header to move the widget. The dash hides it in the tray, and × exits. Double-click the tray icon to restore. Review opens the dashboard. The gear controls startup, always-on-top, retention, exclusions and Avyra.
 
+## Parallel scans
+
+You can inspect SQL logs while scanning C, compare duplicates and run a quick storage scan at the same time. A dot marks each busy tab. Switch tabs to see elapsed time, progress and the task's activity. Choose **Cancel** on that tab to stop only that task. Background completion leaves the active form in place.
+
+Smart Agent, AI storage and Microsoft app caches share one storage task because they update the same results. Each scanner runs once at a time. Permanent deletion and SQL log shrinking require scans to finish or be canceled first. Weekly cleanup waits until the app is idle. Exiting cancels all active work and waits for it to finish.
+
 ## Smart Agent
 
 Open Review to see the ranked cleanup list. **Clean now** also works from the widget. It opens one confirmation with category totals and a paged list of exact file paths. **Delete permanently** bypasses the Recycle Bin. Cancel has no effect on files.

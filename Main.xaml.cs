@@ -23,7 +23,7 @@ public partial class Main:Window
     readonly Options opt;
     readonly Forms.NotifyIcon tray;
     readonly DispatcherTimer timer=new(){Interval=TimeSpan.FromMinutes(1)};
-    CancellationTokenSource? job;
+
     List<Storage> ai=[],disk=[],duplicates=[];
     Dictionary<string,long> before=[];
     Advice advice=new("Checking…");
@@ -57,11 +57,11 @@ public partial class Main:Window
         tray=new(){Text="Mini Cleaner",Icon=System.Drawing.Icon.ExtractAssociatedIcon(Environment.ProcessPath!)!,Visible=true,ContextMenuStrip=new()};
         tray.DoubleClick+=(_,_)=>Reveal();
         tray.ContextMenuStrip.Items.Add("Open Mini Cleaner",null,(_,_)=>Reveal());
-        tray.ContextMenuStrip.Items.Add("Scan storage",null,(_,_)=>{Reveal();if(job==null)Quick(null,null);});
+        tray.ContextMenuStrip.Items.Add("Scan storage",null,(_,_)=>{Reveal();if(!running.ContainsKey(StorageArea))Run(ScanAI);});
         tray.ContextMenuStrip.Items.Add("Exit",null,(_,_)=>Close());
         Loaded+=(_,_)=>{RefreshDrive();timer.Start();Quick(null,null);};
-        timer.Tick+=(_,_)=>{RefreshDrive();if(opt.Weekly&&!DrivePolicy.Elevated&&DateTime.UtcNow>=opt.Next&&job==null)Run(Weekly);};
-        Closing+=(_,e)=>{if(job!=null){e.Cancel=true;closing=true;job.Cancel();return;}
+        timer.Tick+=(_,_)=>{RefreshDrive();if(opt.Weekly&&!DrivePolicy.Elevated&&DateTime.UtcNow>=opt.Next&&running.Count==0)Run(Weekly,StorageArea,true);};
+        Closing+=(_,e)=>{if(running.Count>0){e.Cancel=true;closing=true;foreach(var op in running.Values.ToArray())Cancel(op);return;}
             timer.Stop();ClearSql();tray.Visible=false;tray.Dispose();store.Save("options",opt);store.Dispose();};
     }
     void Reveal(){Show();Activate();}
@@ -84,7 +84,7 @@ public partial class Main:Window
         Panel.Visibility=open?Visibility.Visible:Visibility.Collapsed;
         var a=SystemParameters.WorkArea;
         Width=open?Math.Min(1000,a.Width):338;Height=open?Math.Min(714,a.Height):517;
-        if(!open){widgetSelection=null;Summary();Left=opt.Left;Top=opt.Top;ContentList.Children.Clear();Map.Children.Clear();Actions.Children.Clear();}
+        if(!open){widgetSelection=null;Summary();UpdateControls();Left=opt.Left;Top=opt.Top;ContentList.Children.Clear();Map.Children.Clear();Actions.Children.Clear();}
         if(open){opt.Left=Left;opt.Top=Top;}
         Fit();ExpandButton.Content=open?"Collapse  ‹":"Review  ›";
         if(open)ShowPage("Smart Agent");
@@ -108,7 +108,7 @@ public partial class Main:Window
     {
         var safe=Panel.Visibility==Visibility.Visible&&page=="App caches"?SelectedApps():agentSelection??SafePlans();
         CleanButton.Content="Clean now  ·  "+Size(safe.Sum(x=>x.Bytes));
-        CleanButton.IsEnabled=job==null&&safe.Count>0;
+        CleanButton.IsEnabled=running.Count==0&&safe.Count>0;
         Mode.Text=DrivePolicy.Elevated?"Admin · Manual only":opt.Weekly?"Weekly enabled":"Manual only";
         Link.Text="Avyra  ·  "+advice.Status;Link.ToolTip=advice.Detail;
         Totals.Children.Clear();
@@ -121,20 +121,6 @@ public partial class Main:Window
             value.HorizontalAlignment=HorizontalAlignment.Right;value.FontWeight=FontWeights.SemiBold;line.Children.Add(value);
             Totals.Children.Add(line);
         }
-    }
-    async void Run(Func<CancellationToken,Task> work)
-    {
-        if(job!=null)return;
-        job=new();ScanButton.Content="Cancel";Summary();Render();StartProgress();
-        try{await work(job.Token);}
-        catch(OperationCanceledException){Status.Text="Stopped. Any completed deletions are permanent.";store.Log(Status.Text);}
-        catch(Exception ex){Status.Text="Stopped · "+ex.Message;Status.ToolTip=ex.Message;}
-        finally{StopProgress();job.Dispose();job=null;ScanButton.Content="Scan now";if(closing)Close();else{Summary();RefreshDrive();Render();}}
-    }
-    void Quick(object? s,RoutedEventArgs? e)
-    {
-        if(job!=null){Report("Stopping","Waiting for the current operation to finish");job.Cancel();return;}
-        Run(ScanAI);
     }
     async Task ScanAI(CancellationToken ct)
     {
@@ -159,9 +145,14 @@ public partial class Main:Window
         ai=nextAI;downloads=nextDownloads;microsoft=nextMicrosoft;agentSelection=null;
         before=store.Read<Dictionary<string,long>>("ai");
         store.Save("ai",ai.ToDictionary(x=>x.Path,x=>x.Bytes));
-        Status.Text=busy?"ChatGPT / Codex paused. Review other eligible files below.":$"{scan.Visited+downloads.Sum(x=>x.Count)+microsoft.Sum(x=>x.Count):N0} files checked · {scan.Skipped:N0} AI entries skipped";
+        FinishText(busy?"ChatGPT / Codex paused. Review other eligible files below.":$"{scan.Visited+downloads.Sum(x=>x.Count)+microsoft.Sum(x=>x.Count):N0} files checked · {scan.Skipped:N0} AI entries skipped");
     }
-    void ShowPage(string name){page=name;Render();}
+    void ShowPage(string name)
+    {
+        page=name;Render();
+        if(running.Count==0&&outcomes.TryGetValue(Area(name),out var result))
+            Status.ToolTip=Status.Text=Area(name)+" · "+result;
+    }
     void Render()
     {
         if(Panel.Visibility!=Visibility.Visible)return;
@@ -170,13 +161,19 @@ public partial class Main:Window
         Scroll.ScrollToTop();Map.Visibility=Visibility.Collapsed;Map.Children.Clear();
         widgetSelection=null;
         foreach(string tab in new[]{"Smart Agent","AI storage","SQL logs","C drive","Duplicates","History","Settings"})
-            Nav.Children.Add(Btn(tab,()=>ShowPage(tab),page==tab||(page=="App caches"&&tab=="Smart Agent")));
-        TitleLine.Text=page;Subtitle.Text="";
-        if(job!=null)
         {
-            TitleLine.Text="Operation in progress";Subtitle.Text="Cancel stops the remaining work. Completed deletions are permanent.";
+            var button=Btn(tab,()=>ShowPage(tab),page==tab||(page=="App caches"&&tab=="Smart Agent"));
+            button.Tag=tab;Nav.Children.Add(button);
+        }
+        TitleLine.Text=page;Subtitle.Text="";
+        WorkPanel.Visibility=Visibility.Collapsed;Scroll.Visibility=Visibility.Visible;
+        if(Selected is {} operation)
+        {
+            TitleLine.Text=operation.Area+"  ·  In progress";
+            Subtitle.Text=operation.Exclusive?"Completed changes are permanent.":"Switch tabs to start another scan. Cancel stops only this task.";
             WorkPanel.Visibility=Visibility.Visible;Scroll.Visibility=Visibility.Collapsed;
-            Actions.Children.Add(Btn("Cancel",()=>Quick(null,null)));return;
+            Actions.Children.Add(Btn("Cancel",()=>Cancel(operation)));
+            UpdateControls();return;
         }
         switch(page)
         {
@@ -220,6 +217,7 @@ public partial class Main:Window
                 break;
             case "Settings":Preferences();break;
         }
+        UpdateControls();
     }
     void OpenApp()
     {
@@ -253,8 +251,8 @@ public partial class Main:Window
         diskBefore=store.Read<Dictionary<string,long>>("disk:"+root);
         store.Save("disk:"+root,result.DistinctBy(x=>x.Path).Take(250).ToDictionary(x=>x.Path,x=>x.Bytes));
         diskInfo=$"{Size(disk.Where(r=>r.Kind is "File" or "Folder").Sum(r=>r.Bytes))} logical · {scan.Visited:N0} files · {scan.Skipped:N0} skipped. Select a folder tile to explore.";
-        Status.Text=$"Scan complete · {scan.Visited:N0} files · {scan.Skipped:N0} skipped";
-    });
+        FinishText($"Scan complete · {scan.Visited:N0} files · {scan.Skipped:N0} skipped");
+    },"C drive");
     void Draw(List<Storage> items,double x,double y,double w,double h,int index)
     {
         if(items.Count==0||w<2||h<2)return;
@@ -276,8 +274,8 @@ public partial class Main:Window
         var scan=TrackedScanner(ct);Report("Starting duplicate scan","Checking local media folders");
         duplicates=await Task.Run(()=>scan.Duplicates(new[]{Environment.SpecialFolder.MyPictures,Environment.SpecialFolder.MyVideos,Environment.SpecialFolder.MyMusic}.Select(Environment.GetFolderPath)),ct);
         dupeInfo=$"{duplicates.Count} matches · {scan.Skipped} skipped. Showing up to 500.";
-        Status.Text=dupeInfo;
-    });
+        FinishText(dupeInfo);
+    },"Duplicates");
 
 
     void Preferences()
@@ -305,6 +303,7 @@ public partial class Main:Window
         var project=Field("Avyra project ID (blank uses Pair Programmer for Ask Codex)",opt.Project);
         list.Add(Label(advice.Detail,"#A6B7D0"));
         Actions.Children.Add(Btn("Save settings",()=>{
+            if(running.ContainsKey(StorageArea)||Exclusive){Notice(this,"Settings in use","Wait for the storage task to finish before saving changes.");return;}
             if(!int.TryParse(days.Text,out var d)||d is <1 or >3650||!int.TryParse(port.Text,out var p)||p is <0 or >65535)
             { MessageBox.Show(this,"Enter a valid age and port.");return; }
             string[] exclusions=included.Where(k=>k.Value.IsChecked!=true).Select(k=>k.Key).ToArray();
@@ -321,14 +320,14 @@ public partial class Main:Window
                 else run.DeleteValue("MiniChatGPTCleaner",false);
                 if(enable&&change)opt.Next=DateTime.UtcNow.AddDays(7);
                 opt.Weekly=enable;opt.Days=d;opt.Excluded=exclusions;opt.Pin=Topmost=pin.IsChecked==true;
-                opt.Port=p;opt.Project=project.Text.Trim();store.Save("options",opt);ai.Clear();downloads.Clear();microsoft.Clear();agentSelection=null;Quick(null,null);
+                opt.Port=p;opt.Project=project.Text.Trim();store.Save("options",opt);ai.Clear();downloads.Clear();microsoft.Clear();agentSelection=null;Run(ScanAI);
             }
             catch(Exception ex){opt.Weekly=false;MessageBox.Show(this,ex.Message);}
         },true));
     }
     void Confirm(List<Candidate> chosen)
     {
-        if(chosen.Count==0||job!=null)return;
+        if(chosen.Count==0||!CanStart(true))return;
         var items=chosen.ToArray();
         var popup=new Window{Owner=this,Title="Permanent deletion warning",Width=Math.Min(730,SystemParameters.WorkArea.Width),Height=Math.Min(510,SystemParameters.WorkArea.Height),WindowStartupLocation=WindowStartupLocation.CenterOwner,Background=BrushOf("#101927"),Foreground=Brushes.White};
         StyleReview(popup);
@@ -343,7 +342,7 @@ public partial class Main:Window
         dock.Children.Add(Manifest(items));
         popup.Content=dock;
         timer.Stop();
-        try{if(popup.ShowDialog()==true)Run(ct=>Clean(items,false,ct));}
+        try{if(popup.ShowDialog()==true)Run(ct=>Clean(items,false,ct),StorageArea,true);}
         finally{timer.Start();}
     }
     async Task Weekly(CancellationToken ct)
@@ -396,7 +395,7 @@ public partial class Main:Window
         long delta=drive.AvailableFreeSpace-start;
         var summary=$"{deleted} deleted · {skips} issues · C: free space change {Size(delta)}";
         store.Log(summary);Notify("Cleanup report",summary);
-        await ScanAI(ct);Status.Text=summary;
+        await ScanAI(ct);FinishText(summary);
     }
 }
 static class Program

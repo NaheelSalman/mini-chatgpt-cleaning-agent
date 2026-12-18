@@ -25,8 +25,16 @@ public partial class Main
         sqlFeedback="Signed out. Password cleared.";
     }
 
+    Border? connectionFields;
+    Button? connectButton;
     void ConnectionForm(UIElementCollection list)
     {
+        if(connectionFields!=null&&connectButton!=null)
+        {
+            list.Add(connectionFields);
+            Actions.Children.Add(connectButton);
+            return;
+        }
         var fields=new Grid();
         fields.ColumnDefinitions.Add(new(){Width=new GridLength(158)});
         fields.ColumnDefinitions.Add(new(){Width=new GridLength(1,GridUnitType.Star)});
@@ -56,11 +64,11 @@ public partial class Main
         auth.SelectionChanged+=(_,_)=>UpdateAuth();UpdateAuth();
         Add("Server name",server);Add("Authentication",auth);Add("User name",login);Add("Password",password);
         Add("Database name",database);Add("Encrypt",encrypt);Add("",trustServer);
-        list.Add(new Border{Background=BrushOf("#19283C"),CornerRadius=new(10),Padding=new(13,8,13,8),Child=fields});
-        list.Add(Label("Local instances include .\\SQLEXPRESS and (localdb)\\MSSQLLocalDB. Passwords stay in memory. Optional encryption permits unencrypted traffic after login.","#AEC2DD",12));
+        list.Add(connectionFields=new Border{Background=BrushOf("#19283C"),CornerRadius=new(10),Padding=new(13,8,13,8),Child=fields});
+
         void Connect()
         {
-            if(job!=null)return;
+            if(running.ContainsKey("SQL logs")||!CanStart())return;
             serverName=server.Text.Trim();loginName=login.Text.Trim();windowsAuth=auth.SelectedIndex==1;
             mandatory=encrypt.SelectedIndex==1;trust=trustServer.IsChecked==true;
             databaseName=database.Text.Trim();
@@ -75,11 +83,12 @@ public partial class Main
                 credential=new SqlCredential(loginName,sqlSecret);
             }
             password.Clear();
+            connectionFields=null;connectButton=null;
             sqlProfile=new SqlProfile(serverName,credential,mandatory,trust,databaseName);
             StartSqlScan();
         }
         password.KeyDown+=(_,e)=>{if(e.Key==System.Windows.Input.Key.Enter){e.Handled=true;Connect();}};
-        Actions.Children.Add(Btn("Connect and scan",Connect,true));
+        Actions.Children.Add(connectButton=Btn("Connect and scan",Connect,true));
     }
     void SqlPage()
     {
@@ -87,7 +96,11 @@ public partial class Main
         TitleLine.Text=sqlProfile==null?"Connect to SQL Server":"SQL Server  ·  transaction logs";
         Subtitle.Text=sqlProfile==null?"Connection properties   /   Default scans all accessible user databases.":"Busy databases are skipped. Brief locks are possible. SQL maintenance is manual only.";
         var list=ContentList.Children;
-        if(sqlProfile==null) ConnectionForm(list);
+        if(sqlProfile==null)
+        {
+            ConnectionForm(list);
+            list.Add(Label(@"Local instances include .\SQLEXPRESS and (localdb)\MSSQLLocalDB. Passwords stay in memory. Optional encryption permits unencrypted traffic after login.","#AEC2DD",12));
+        }
         else
         {
             string identity=sqlProfile.Login?.UserId??"Windows";
@@ -133,13 +146,13 @@ public partial class Main
             var result=await Task.Run(()=>SqlLogs.Scan(sqlProfile,ct,Report),ct);
             sqlResults=result.Logs;
             sqlFeedback=$"{sqlResults.Count} accessible user databases inspected · {result.Skipped} unavailable. Check your backups and normal log usage before shrinking.";
-            Status.Text="SQL inspection complete.";
+            FinishText("SQL inspection complete.");
         }
         catch(Exception ex) when(ex is SqlException or InvalidOperationException)
         {
-            ClearSql();sqlFeedback=ExplainSql(ex);Status.Text="SQL inspection unavailable.";
+            ClearSql();sqlFeedback=ExplainSql(ex);FinishText("SQL inspection unavailable.");
         }
-    });
+    },"SQL logs");
     static string ExplainSql(Exception ex)=>ex switch
     {
         SqlException {Number:4060 or 4064}=>"Cannot open that database. Check the database name and login access.",
@@ -152,7 +165,7 @@ public partial class Main
 
     void ReviewLog(LogInfo log,long target)
     {
-        if(job!=null||log.Blocked!=null||!sqlResults.Contains(log))return;
+        if(!CanStart(true)||log.Blocked!=null||!sqlResults.Contains(log))return;
         timer.Stop();
         try
         {
@@ -169,8 +182,8 @@ public partial class Main
                     sqlFeedback=$"{log.Database} · Requested {target:N0} MB · Actual {log.SizeMB:N0} → {after.SizeMB:N0} MiB. "+(after.SizeMB<log.SizeMB?$"Log reduced by {log.SizeMB-after.SizeMB:N0} MiB.":"No reduction. SQL Server retained the space.");
                 }
                 catch(Exception ex) when(ex is SqlException or InvalidOperationException){sqlFeedback=ExplainSql(ex);}
-                finally{store.Log("SQL maintenance · "+sqlFeedback);Status.Text=sqlFeedback;}
-            });
+                finally{store.Log("SQL maintenance · "+sqlFeedback);FinishText(sqlFeedback);}
+            },"SQL logs",true);
         }
         finally{timer.Start();}
     }

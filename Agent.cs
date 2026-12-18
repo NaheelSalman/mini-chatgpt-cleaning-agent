@@ -16,7 +16,7 @@ public partial class Main
             agentSelection.RemoveAll(c=>Safety.MicrosoftProfile(c.Root,c.Category)!=null);
             agentSelection.AddRange(AppPlans());
         }
-        Status.Text=$"{Size(AppPlans().Sum(c=>c.Bytes))} in eligible Microsoft caches";
+        FinishText($"{Size(AppPlans().Sum(c=>c.Bytes))} in eligible Microsoft caches");
     });
     string? response;
     List<Candidate>? widgetSelection;
@@ -26,7 +26,7 @@ public partial class Main
 
     void CleanNow(object sender,RoutedEventArgs e)
     {
-        if(job!=null)return;
+        if(!CanStart(true))return;
         if(widgetSelection!=null){Confirm(widgetSelection);return;}
         if(Panel.Visibility!=Visibility.Visible)Expand(sender,e);
         else ShowPage("Smart Agent");
@@ -70,7 +70,7 @@ public partial class Main
             var result=await Advice.Probe(opt.Port,opt.Project,ct,prompt);
             ct.ThrowIfCancellationRequested();
             response=result.Status+"  ·  "+result.Detail;
-            Status.Text=result.Status=="Codex via Avyra"?"Smart Agent review ready.":"Review unavailable. Local checks still apply.";
+            FinishText(result.Status=="Codex via Avyra"?"Smart Agent review ready.":"Review unavailable. Local checks still apply.");
         });
     }
 
@@ -87,7 +87,7 @@ public partial class Main
             clean.IsEnabled=selected.Count>0;
             clean.Content="Clean now  ·  "+Size(bytes);
             CleanButton.Content="Clean now  ·  "+Size(bytes);
-            CleanButton.IsEnabled=clean.IsEnabled;
+            CleanButton.IsEnabled=running.Count==0&&clean.IsEnabled;
         }
         Update();
         Subtitle.Text="Clean now permanently deletes the checked files after confirmation. No Recycle Bin. Optional items start unchecked.";
@@ -142,7 +142,7 @@ public partial class Main
         ask.ToolTip="Optional. Requires Avyra and a signed-in Codex installation. Local cleanup always works independently.";
         ToolTipService.SetShowOnDisabled(ask,true);Actions.Children.Add(ask);
         Actions.Children.Add(Btn("SQL logs",()=>ShowPage("SQL logs")));
-        Actions.Children.Add(Btn("Scan C drive",()=>{page="C drive";Drive(@"C:\");}));
+        Actions.Children.Add(Btn("Scan C drive",()=>{ShowPage("C drive");if(Selected==null)Drive(@"C:\");}));
     }
 
     // Keep the full approval manifest navigable without rendering megabytes of text at once.

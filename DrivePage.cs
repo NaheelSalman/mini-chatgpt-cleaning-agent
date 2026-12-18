@@ -93,7 +93,7 @@ public partial class Main
             cb.Checked+=(_,_)=>{
                 if(!policy.CanDelete||marked.Keys.Any(p=>DrivePolicy.Within(row.Path,p)||DrivePolicy.Within(p,row.Path)))
                 {
-                    cb.IsChecked=false;Status.Text="Choose a folder or its contents, not both.";return;
+                    cb.IsChecked=false;FinishText("Choose a folder or its contents, not both.");return;
                 }
                 marked[row.Path]=row;Count();
             };
@@ -138,7 +138,7 @@ public partial class Main
     }
     void ReviewDrive(Storage[] selection)
     {
-        if(selection.Length==0||job!=null)return;
+        if(selection.Length==0||!CanStart(true))return;
         double offset=Scroll.VerticalOffset;
         Run(async ct=>{
             int removed=0;
@@ -149,7 +149,7 @@ public partial class Main
                 Report("Checking the selection","Inspecting contents, links and protected files");
                 var plan=await CheckReview(this,()=>Safety.PrepareDrive(selection,ct,(path,n)=>Report("Checking the selection",$"{n:N0} entries · {path}")),ct);
                 ct.ThrowIfCancellationRequested();
-                if(plan==null||!ConfirmDrive(plan,this,ct)){Status.Text="Canceled. No files were removed.";return;}
+                if(plan==null||!ConfirmDrive(plan,this,ct)){FinishText("Canceled. No files were removed.");return;}
                 approved=true;
                 Report("Rechecking approved paths","Checking for changes and locked files");
                 var throttle=Stopwatch.StartNew();
@@ -159,25 +159,25 @@ public partial class Main
                     {Report("Permanently deleting",$"{n:N0} of {plan.Entries.Length:N0} · {path}",n,plan.Entries.Length);throttle.Restart();}
                 }),ct);
                 complete=true;
-                Status.Text=$"{removed:N0} entries removed. C: free space change {Size(new DriveInfo("C").AvailableFreeSpace-free)}.";
-                Notify("C drive",Status.Text);
+                FinishText($"{removed:N0} entries removed. C: free space change {Size(new DriveInfo("C").AvailableFreeSpace-free)}.");
+                Notify("C drive",origin.Value!.Result);
             }
             catch(UnauthorizedAccessException ex) when(!DrivePolicy.Elevated&&removed==0)
             {
                 approved=false;
                 ct.ThrowIfCancellationRequested();
                 var outcome=await RequestAdministrator(selection,ex.Message,ct);
-                if(outcome==null){Status.Text="Administrator review stopped. Nothing deleted.";return;}
+                if(outcome==null){FinishText("Administrator review stopped. Nothing deleted.");return;}
                 approved=outcome.Approved;
                 usedApproval=true;removed=outcome.Removed;
-                if(outcome.Error!=null){Status.Text=$"Stopped · {removed:N0} removed. Review the selection.";return;}
+                if(outcome.Error!=null){FinishText($"Stopped · {removed:N0} removed. Review the selection.");return;}
                 complete=true;
-                Status.Text=$"{removed:N0} entries removed with approval. Free space change {Size(new DriveInfo("C").AvailableFreeSpace-free)}.";
-                Notify("C drive",Status.Text);
+                FinishText($"{removed:N0} entries removed with approval. Free space change {Size(new DriveInfo("C").AvailableFreeSpace-free)}.");
+                Notify("C drive",origin.Value!.Result);
             }
             catch(Exception e) when(e is IOException or UnauthorizedAccessException or ArgumentException or System.Security.SecurityException)
             {
-                Status.Text=$"Stopped · {removed:N0} removed. Review the selection.";
+                FinishText($"Stopped · {removed:N0} removed. Review the selection.");
                 Notice(this,"Deletion stopped",e.Message+$"\n\n{removed:N0} entries removed. Completed deletions are permanent.");
             }
             finally
@@ -196,8 +196,8 @@ public partial class Main
                         diskInfo=!driveScanned?"Folder removed. Choose Up to browse its parent.":complete?"Removed items hidden. Remaining sizes are estimates.":"Partial removal. Remaining sizes may have changed.";
                     }
                 }
-                _=Dispatcher.InvokeAsync(()=>{if(page=="C drive"&&job==null)Scroll.ScrollToVerticalOffset(offset);},System.Windows.Threading.DispatcherPriority.ContextIdle);
+                _=Dispatcher.InvokeAsync(()=>{if(page=="C drive"&&Selected==null)Scroll.ScrollToVerticalOffset(offset);},System.Windows.Threading.DispatcherPriority.ContextIdle);
             }
-        });
+        },"C drive",true);
     }
 }

@@ -32,15 +32,22 @@ sealed class Store : IDisposable
         cmd.Parameters.AddWithValue("$k",k);cmd.Parameters.AddWithValue("$v",v);
         return cmd;
     }
-    void Run(string sql,string k="",string v=""){using var cmd=Command(sql,k,v);cmd.ExecuteNonQuery();}
+    void Run(string sql,string k="",string v=""){lock(db){using var cmd=Command(sql,k,v);cmd.ExecuteNonQuery();}}
     public void Save<T>(string k,T value)=>Run("INSERT OR REPLACE INTO settings VALUES($k,$v)",k,JsonSerializer.Serialize(value));
     public T Read<T>(string k) where T:new()
     {
-        using var cmd=Command("SELECT v FROM settings WHERE k=$k",k);
-        return cmd.ExecuteScalar() is string s ? JsonSerializer.Deserialize<T>(s)! : new();
+        lock(db)
+        {
+            using var cmd=Command("SELECT v FROM settings WHERE k=$k",k);
+            return cmd.ExecuteScalar() is string s ? JsonSerializer.Deserialize<T>(s)! : new();
+        }
     }
     public void Log(string line)=>Run("INSERT INTO history(line) VALUES($v)","",$"{DateTime.Now:g}    {line}");
     public string History()
+    {
+        lock(db)return ReadHistory();
+    }
+    string ReadHistory()
     {
         using var cmd=Command("SELECT line FROM history ORDER BY id DESC LIMIT 1000");
         using var reader=cmd.ExecuteReader();
